@@ -1,0 +1,79 @@
+#!/bin/bash
+# Make a TWRP-flashable zip of ztOS for the Galaxy S8+ (SM-G955F, dream2lte):
+# the root filesystem the installer built, ztOS's boot image, and an
+# installer (update-binary) that formats USERDATA, unpacks the root there
+# and flashes BOOT. No Samsung firmware goes in: ztOS copies it from the
+# phone at first boot.
+#
+#   devices/samsung-dream2lte/twrp/make-zip.sh
+#
+# Needs, built first:
+#   devices/samsung-dream2lte/kernel/build-boot.sh  -> out/ztos-dream2lte-boot.img
+#   installer/ztos build --target dream2lte         -> build/ztos/dream2lte/root
+#
+# Environment:
+#   BUSYBOX  a static aarch64 busybox for the installer (with unzip, unxz,
+#            tar, sha256sum, blockdev, chroot), the one build-boot.sh used
+#   XZ_OPT   xz settings (default: -6 -T0)
+#
+# Output: out/ztOS-dream2lte-<version>-<date>.zip (+ .sha256)
+set -euo pipefail
+LAYER=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+ROOT=$(cd "$LAYER/../.." && pwd)
+R=$ROOT/build/ztos/dream2lte/root
+BOOTIMG=$ROOT/out/ztos-dream2lte-boot.img
+VERSION=$(cat "$ROOT/VERSION")
+DATE=$(date +%Y%m%d)
+OUT=$ROOT/out/ztOS-dream2lte-$VERSION-$DATE.zip
+STAGE=$ROOT/build/dream2lte/twrp-zip
+
+die() { echo "make-zip: $*" >&2; exit 1; }
+say() { echo "make-zip: $*"; }
+
+[ -x "$R/usr/lib/systemd/systemd" ] || die "no system at $R: run installer/ztos build --target dream2lte"
+[ -f "$BOOTIMG" ] || die "no $BOOTIMG: run devices/samsung-dream2lte/kernel/build-boot.sh"
+[ -n "${BUSYBOX:-}" ] && [ -f "$BUSYBOX" ] || die "set BUSYBOX to a static aarch64 busybox"
+for tool in unshare xz zip sha256sum getcap; do
+	command -v "$tool" > /dev/null || die "missing $tool"
+done
+# the kernel's modules must be the ones in the root
+KVER=$(strings "$BOOTIMG" | grep -m1 -o 'Linux version [^ ]*' | cut -d' ' -f3 || true)
+if [ -n "$KVER" ] && [ ! -d "$R/usr/lib/modules/$KVER" ]; then
+	die "the boot image is $KVER, but the root has no modules for it: build the system again"
+fi
+USERNAME=$(sed -n 's/^ZTOS_USER=//p' "$R/etc/ztos/user.conf" 2>/dev/null || true)
+
+rm -rf "$STAGE"
+mkdir -p "$STAGE/META-INF/com/google/android" "$STAGE/ztos"
+Z=$STAGE/ztos
+
+# The root, as root owns it: tarred inside the build's user namespace, where
+# the files' owners are the system's own. GNU format for long names
+# (busybox tar reads it); capabilities are listed apart, as busybox tar
+# does not restore them.
+say "packing the root filesystem (several minutes)"
+export XZ_OPT=${XZ_OPT:--6 -T0}
+unshare --map-auto --map-root-user sh -c '
+	set -e
+	cd "$1"
+	getcap -r . 2>/dev/null | sed -E "s#^\./#/#; s# = # #; s#^([^ ]+) ([^=]+)=#\1 \2=#" > "$2/caps.txt"
+	tar --format=gnu --numeric-owner --one-file-system -cpf - \
+		--exclude=./var/cache/pacman/pkg/* --exclude=./tmp/* --exclude=./proc/* \
+		--exclude=./sys/* --exclude=./dev/* --exclude=./run/* . | xz -c > "$2/rootfs.tar.xz"
+' sh "$R" "$Z"
+[ -s "$Z/rootfs.tar.xz" ] || die "packing the root failed"
+say "$(wc -l < "$Z/caps.txt") files with capabilities"
+
+cp "$BOOTIMG" "$Z/boot.img"
+cp "$BUSYBOX" "$Z/busybox"
+cp "$LAYER/twrp/update-binary" "$STAGE/META-INF/com/google/android/update-binary"
+echo "# dummy: the installer is update-binary" > "$STAGE/META-INF/com/google/android/updater-script"
+printf 'ZTOS_VERSION="%s"\nBUILD_DATE=%s\nKERNEL_VERSION="%s"\nZTOS_USER="%s"\n' \
+	"$VERSION" "$DATE" "${KVER:-?}" "${USERNAME:-ztos}" > "$Z/build-info"
+(cd "$Z" && sha256sum boot.img rootfs.tar.xz > sha256sums)
+
+# stored, not deflated: the root is xz already, and TWRP streams it
+rm -f "$OUT"
+(cd "$STAGE" && zip -q -r -0 "$OUT" META-INF ztos)
+sha256sum "$OUT" | cut -d' ' -f1 > "$OUT.sha256"
+say "$OUT ($(( $(stat -c %s "$OUT") / 1024 / 1024 )) MiB)"

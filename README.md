@@ -27,7 +27,8 @@ on the Galaxy S8+ (Exynos 8895), in QEMU, and on a Fujitsu ARROWS Tab.
 >Your warranty is now void. I am not responsible for bricked devices, dead SD cards, thermonuclear war, or you getting fired because the alarm app failed. Please do some research if you have any concerns about features included in this ROM before flashing it! YOU are choosing to make these modifications, and if you point the finger at me for messing up your device, I will laugh at you.
 
 **To install it on the S8+:** build the kernel and the system, then flash them
-by hand from TWRP, as [devices/samsung-dream2lte/README.md](devices/samsung-dream2lte/README.md)
+from TWRP, by hand or as a zip made by `devices/samsung-dream2lte/twrp/make-zip.sh`,
+as [devices/samsung-dream2lte/README.md](devices/samsung-dream2lte/README.md)
 says (`installer/ztos guide` prints the short version). To try ztOS on a
 computer: `installer/ztos install --target qemu` (see [installer/README.md](installer/README.md)).
 

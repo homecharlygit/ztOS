@@ -1,0 +1,83 @@
+From 14b4447ad4d5b487f8dd4d8359f6794be5f51e53 Mon Sep 17 00:00:00 2001
+From: proshiv85-byte <proshiv85@gmail.com>
+Date: Sat, 5 Dec 2026 09:15:51 +0200
+Subject: [PATCH] pan/bi: fix derivatives on Mali-G71 (and the v6 CLPER lane
+ immediate)
+
+Rebased onto Mesa 26.3, where bifrost_get_quirks() takes the arch and
+model: the G71 is arch 6, minor 0. From dream2lte-mainline tools/mesa-g71.
+---
+ src/panfrost/compiler/bifrost/bi_quirks.h     |  8 ++++++
+ .../compiler/bifrost/bifrost_compile.c        | 26 +++++++++++++++++++
+ 2 files changed, 34 insertions(+)
+
+diff --git a/src/panfrost/compiler/bifrost/bi_quirks.h b/src/panfrost/compiler/bifrost/bi_quirks.h
+index 2d0bbc3..491fd8a 100644
+--- a/src/panfrost/compiler/bifrost/bi_quirks.h
++++ b/src/panfrost/compiler/bifrost/bi_quirks.h
+@@ -25,6 +25,10 @@
+ 
+ #define BIFROST_LIMITED_CLPER (1 << 1)
+ 
++/* CLPER reads zero from every lane (seen on G71 r0 of Exynos8895), so
++ * derivatives cannot be computed. */
++#define BIFROST_BROKEN_CLPER (1 << 2)
++
+ static inline unsigned
+ bifrost_get_quirks(unsigned arch, const struct pan_model *model)
+ {
+@@ -46,6 +50,10 @@ bifrost_get_quirks(unsigned arch, const struct pan_model *model)
+    if (arch < 7 || (arch == 7 && arch_minor < 2))
+       quirks |= BIFROST_LIMITED_CLPER;
+ 
++   /* G71 (6.0) */
++   if (arch == 6 && arch_minor == 0)
++      quirks |= BIFROST_BROKEN_CLPER;
++
+    return quirks;
+ }
+ 
+diff --git a/src/panfrost/compiler/bifrost/bifrost_compile.c b/src/panfrost/compiler/bifrost/bifrost_compile.c
+index 1ebd9ef..f016f27 100644
+--- a/src/panfrost/compiler/bifrost/bifrost_compile.c
++++ b/src/panfrost/compiler/bifrost/bifrost_compile.c
+@@ -1393,6 +1393,13 @@ static bi_index
+ bi_clper(bi_builder *b, bi_index s0, bi_index s1, enum bi_lane_op lop)
+ {
+    if (b->shader->quirks & BIFROST_LIMITED_CLPER) {
++      /* The lane is used as a full 32-bit value here: an 8-bit immediate
++       * (bi_imm_u8) would be replicated to all four bytes, selecting no
++       * valid lane, so that the read returns zero. Keep only the lane.
++       */
++      if (s1.type == BI_INDEX_CONSTANT)
++         s1 = bi_imm_u32(bi_apply_swizzle(s1.value, s1.swizzle) & 0xff);
++
+       if (lop == BI_LANE_OP_XOR) {
+          bi_index lane_id = bi_fau(BIR_FAU_LANE_ID, false);
+          s1 = bi_lshift_xor_i32(b, lane_id, s1, bi_imm_u8(0));
+@@ -1418,6 +1425,25 @@ bi_emit_derivative(bi_builder *b, bi_index dst, nir_intrinsic_instr *instr,
+ 
+    unsigned sz = instr->def.bit_size;
+ 
++   /* CLPER returns zero for every lane on G71, so the real derivative can't
++    * be computed. Using +/- the value itself makes fwidth()-based
++    * antialiasing produce half transparent shapes; zero breaks shaders that
++    * divide by the derivative or build a pixel-sized box from it (GTK's
++    * rect_coverage() gets 0/0 and draws no text or icons). Return a small
++    * positive value instead, scaled to the input so that p +/- d/2 stays
++    * distinguishable from p: antialiasing degrades to hard edges and
++    * coverage of a pixel inside a shape is 1.
++    */
++   if (b->shader->quirks & BIFROST_BROKEN_CLPER) {
++      if (sz == 16)
++         bi_fma_to(b, sz, dst, bi_abs(s0), bi_imm_f16(1.0f / 128.0f),
++                   bi_imm_f16(1.0f / 16384.0f));
++      else
++         bi_fma_to(b, sz, dst, bi_abs(s0), bi_imm_f32(1.0f / 65536.0f),
++                   bi_imm_f32(1.0f / 1073741824.0f));
++      return;
++   }
++
+    /* If all uses are fabs, the sign of the derivative doesn't matter. This is
+     * inherently based on fine derivatives so we can't do it for coarse.
+     */

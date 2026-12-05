@@ -2216,6 +2216,14 @@ static void gl_end(struct zt_server *server) {
 }
 
 static GLuint gl_link(const char *vertex, const char *fragment);
+/* Shader derivatives are wrong on the Mali-G71: Panfrost's CLPER reads 0
+ * from every lane there, so fwidth() is garbage (stock Mesa: half
+ * transparent edges; dream2lte-mainline's tools/mesa-g71 patch: hard edges).
+ * When set, every fragment shader gets ZT_NO_DERIV and quad_aa takes the
+ * edge width from the quad's size in pixels (aa_px), worked out on the CPU,
+ * as it does where there are no derivatives at all. Set in renderer_init
+ * from GL_RENDERER; ZTMETRO_DERIVATIVES=0/1 overrides. */
+static bool g_no_deriv;
 
 /* The portrait picture's framebuffer, for a panel turned (g_panel_turn): made
  * at the panel's size turned, again if that changes. 0 if it cannot be. */
@@ -2355,7 +2363,7 @@ static GLuint gl_program(const char *fragment_head, const char *sampler) {
 		"	}\n"
 		"	float k = alpha;\n"
 		"	if (aa > 0.5) {\n"
-		"#ifdef GL_OES_standard_derivatives\n"
+		"#if defined(GL_OES_standard_derivatives) && !defined(ZT_NO_DERIV)\n"
 		"		HP vec2 d = min(lp, 1.0 - lp) / max(fwidth(lp), vec2(0.00001));\n"
 		"#else\n"
 		"		HP vec2 d = min(lp, 1.0 - lp) * aa_px;\n"
@@ -2437,7 +2445,7 @@ static GLuint gl_program_batch(void) {
 		"	}\n"
 		"	float k = k4.x;\n"
 		"	if (k4.w > 0.5) {\n"
-		"#ifdef GL_OES_standard_derivatives\n"
+		"#if defined(GL_OES_standard_derivatives) && !defined(ZT_NO_DERIV)\n"
 		"		HP vec2 d = min(lp, 1.0 - lp) / max(fwidth(lp), vec2(0.00001));\n"
 		"#else\n"
 		"		HP vec2 d = min(lp, 1.0 - lp) * px;\n"
@@ -2459,7 +2467,12 @@ static GLuint gl_link(const char *vertex, const char *fragment) {
 	GLuint program = glCreateProgram();
 	for (int i = 0; i < 2; i++) {
 		GLuint shader = glCreateShader(types[i]);
-		glShaderSource(shader, 1, &sources[i], NULL);
+		/* (no shader here starts with #version, so a #define may go first) */
+		const char *parts[2] = { "#define ZT_NO_DERIV\n", sources[i] };
+		if (types[i] == GL_FRAGMENT_SHADER && g_no_deriv)
+			glShaderSource(shader, 2, parts, NULL);
+		else
+			glShaderSource(shader, 1, &sources[i], NULL);
 		glCompileShader(shader);
 		GLint ok = 0;
 		glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
@@ -2678,6 +2691,14 @@ static void renderer_init(struct zt_server *server) {
 	}
 	/* which driver draws everything: llvmpipe here would explain any stutter */
 	wlr_log(WLR_INFO, "renderer: %s, %s", glGetString(GL_RENDERER), glGetString(GL_VERSION));
+	const char *gl_renderer = (const char *)glGetString(GL_RENDERER);
+	const char *deriv_env = getenv("ZTMETRO_DERIVATIVES");
+	if (deriv_env && *deriv_env)
+		g_no_deriv = deriv_env[0] == '0';
+	else
+		g_no_deriv = gl_renderer && strstr(gl_renderer, "Mali-G71");
+	if (g_no_deriv)
+		wlr_log(WLR_INFO, "renderer: shader derivatives off (edges from the CPU's sizes)");
 	server->prog_2d = gl_program("", "sampler2D");
 	server->prog_batch = gl_program_batch();
 	server->prog_ext = gl_program("#extension GL_OES_EGL_image_external : require\n",
