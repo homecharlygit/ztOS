@@ -31,8 +31,8 @@ on the Galaxy S8+ (Exynos 8895), in QEMU, and on a Fujitsu ARROWS Tab.
 
 **To install it on the S8 / S8+:** build the kernel (`devices/samsung-dreamlte/kernel/build-boot.sh --dev-recovery`
 or `devices/samsung-dream2lte/kernel/build-boot.sh --dev-recovery`) and the system (`installer/ztos build --target dreamlte`
-or `dream2lte`), then flash them from TWRP, by hand or (S8+) as a zip made by
-`devices/samsung-dream2lte/twrp/make-zip.sh`, as [devices/samsung-dream2lte/README.md](devices/samsung-dream2lte/README.md)
+or `dream2lte`), then flash them from TWRP, by hand or as a zip made by `devices/samsung-dream2lte/twrp/make-zip.sh`,
+as [devices/samsung-dream2lte/README.md](devices/samsung-dream2lte/README.md)
 says (`installer/ztos guide` prints the short version). To try ztOS on a
 computer: `installer/ztos install --target qemu` (see [installer/README.md](installer/README.md)).
 
