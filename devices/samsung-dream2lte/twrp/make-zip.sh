@@ -33,7 +33,7 @@ say() { echo "make-zip: $*"; }
 [ -x "$R/usr/lib/systemd/systemd" ] || die "no system at $R: run installer/ztos build --target dream2lte"
 [ -f "$BOOTIMG" ] || die "no $BOOTIMG: run devices/samsung-dream2lte/kernel/build-boot.sh"
 [ -n "${BUSYBOX:-}" ] && [ -f "$BUSYBOX" ] || die "set BUSYBOX to a static aarch64 busybox"
-for tool in unshare xz zip sha256sum getcap; do
+for tool in unshare xz python3 sha256sum getcap; do
 	command -v "$tool" > /dev/null || die "missing $tool"
 done
 # the kernel's modules must be the ones in the root
@@ -74,6 +74,19 @@ printf 'ZTOS_VERSION="%s"\nBUILD_DATE=%s\nKERNEL_VERSION="%s"\nZTOS_USER="%s"\n'
 
 # stored, not deflated: the root is xz already, and TWRP streams it
 rm -f "$OUT"
-(cd "$STAGE" && zip -q -r -0 "$OUT" META-INF ztos)
+if command -v zip > /dev/null; then
+	(cd "$STAGE" && zip -q -r -0 "$OUT" META-INF ztos)
+else	# no Info-ZIP: Python's zipfile writes the same stored zip
+	python3 -I - "$STAGE" "$OUT" <<'PY'
+import os, sys, zipfile
+stage, out = sys.argv[1:]
+with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as z:
+    for top in ("META-INF", "ztos"):
+        for d, _, files in sorted(os.walk(os.path.join(stage, top))):
+            for f in sorted(files):
+                path = os.path.join(d, f)
+                z.write(path, os.path.relpath(path, stage))
+PY
+fi
 sha256sum "$OUT" | cut -d' ' -f1 > "$OUT.sha256"
 say "$OUT ($(( $(stat -c %s "$OUT") / 1024 / 1024 )) MiB)"
