@@ -56,6 +56,7 @@ into ztOS's root, firmware handling, and ztOS's kernel config.
 | `overlay/etc/wireplumber/…/51-ztos-d2l-alsa.conf` | PipeWire plays to the card in S16LE on period interrupts (2 x 2048 frames): in S32 and with timer scheduling the speaker screeched |
 | `kernel/patches/0002-Input-add-a-Maxim-MAX77865-….patch` | the vibration motor (PWM1, a force-feedback input device) and the RGB notification LED (`red/green/blue:status`) of the MAX77865 PMIC at I2C 0x66, plus the SoC PWM block and the board nodes |
 | `kernel/patches/0003-…`, `0004-…` | the PWM's timers count from OSCCLK (26 MHz), not the PERIC0 bus clock (66.625 MHz) the node named: every period was 2.56 times too long and the motor was driven at 63 Hz instead of its 160 Hz (weak and odd). The node now names OSCCLK; the clock driver keeps the PWM's register clock on. Also in dream2lte-mainline (0063, 0064) |
+| `kernel/patches/0005-…`, `0006-…` | the camera PMIC (S2MPB02)'s bucks, buck-boost and flash LED as `white:torch` (0005, from the Galaxy S8 port by WollyDev24), and the S8+'s torch and flash GPIOs (gpc0-2, gpc0-1) with buck1 and the buck-boost always on, as in the stock device tree (0006). `overlay/etc/udev/rules.d/90-ztos-torch.rules` lets the `video` group switch it. The Camera app takes the front camera's raw Bayer frames from the `exynos8895-csis` driver (also from the S8 port) |
 | `twrp/make-zip.sh`, `twrp/update-binary` | a TWRP-flashable zip of the built system and boot image (see Installing from TWRP) |
 | `/etc/ztoscoru/components` (written by `layer.sh`) | ztOSCOR-U's list for this phone: the MAX77865 driver, ztOSCoreNetworking, zrnperfd, the app list; none of the S9's modules (`zrn-led`, `zrn-haptic`, `zrn-hotplug`), Cirrus audio or sensor hub |
 
@@ -159,5 +160,8 @@ after that, `ssh` to 172.16.42.1 over USB.
   the MAX77865 vibration motor and LED driver (0002), PipeWire settings and
   first-boot firmware copy, by [homecharlygit](https://github.com/homecharlygit),
   written with Claude (Anthropic).
+- **The Galaxy S8 port** (`samsung-dreamlte` branch): the S2MPB02 torch and
+  bucks (kernel patch 0005) and the Camera app's CSIS capture, by
+  [WollyDev24](https://github.com/WollyDev24).
 - Linux, Arch Linux ARM, PipeWire, BlueZ and the rest of the free software
   ztOS runs on, under their own licences.

@@ -16,6 +16,20 @@ Phone details are for the Galaxy S9 (starlte) unless an entry says otherwise.
 
 ## Unreleased (dream2lte fork)
 
+### Added
+
+- A TWRP-flashable zip for the S8+ (`devices/samsung-dream2lte/twrp/`):
+  formats USERDATA, unpacks the system, restores file capabilities and writes
+  BOOT, checking it (proshiv85-byte, PR 1).
+- The S8+'s rear torch: the camera PMIC's flash LED as `white:torch` (kernel
+  patch 0005 from WollyDev24's Galaxy S8 port, 0006 for the S8+'s GPIOs),
+  switchable by the `video` group; the quick setting and Devices find it.
+- The Camera app shows the front camera through dream2lte-mainline's
+  `exynos8895-csis` driver (raw Bayer, from the Galaxy S8 port).
+- Devices lists the S8+'s backlight, charger, motor and LED.
+- The Galaxy S8 (SM-G950F, dreamlte) on its own branch, `samsung-dreamlte`,
+  by WollyDev24 (PR 2).
+
 ### Removed
 
 - The Galaxy S9 (starlte) port: `devices/samsung-starlte`, its hardware
@@ -39,6 +53,13 @@ Phone details are for the Galaxy S9 (starlte) unless an entry says otherwise.
 
 ### Fixed
 
+- The vibration motor ran at 63 Hz instead of 160 Hz (weak): the PWM's timers
+  count from OSCCLK, not the bus clock the node named (kernel patches 0003,
+  0004, proshiv85-byte).
+- GTK4 and Firefox drew antialiased edges as half-transparent blocks on the
+  Mali-G71: Mesa with dream2lte-mainline's derivative fix goes in
+  `/opt/mesa-g71`, and ztMETRO works its edges out on the CPU there
+  (proshiv85-byte).
 - The App Store could not install anything on the S8+: pacman 7 sandboxes
   its downloads with Landlock, which the S8+ kernel did not have
   (`CONFIG_SECURITY_LANDLOCK` is now in `kernel/ztos.fragment`, and in the
