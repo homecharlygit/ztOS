@@ -1,0 +1,147 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: homecharlygit <carlosjs12@proton.me>
+Date: Sun, 6 Dec 2026 21:35:16 -0600
+Subject: [PATCH] drm/exynos: exynos8895-decon: panel_sleep=0 for replacement
+ panels
+
+A replacement OLED on a Galaxy S8 (SM-G950F) did not come back after
+the first screen off: after Sleep In its TE pulses stopped, so the DECON
+(hardware-triggered from TE) sent no frame again and every commit timed
+out on flip_done. Turning TE on again after Sleep Out did not help: once
+TE ran, the DSI host took no more commands ("DSI command 0xf0 timed
+out"), so Display On was never sent. The same panel also ignores Display
+Off and keeps showing its frame memory.
+
+Add a panel_sleep module parameter (default 1, as before). With
+exynosdrm.panel_sleep=0 the panel is never put to sleep, so it keeps TE
+and the bootloader's setup: the screen off sends one black frame (the
+bootloader framebuffer the IDMA falls back to anyway, cleared once) and
+Display Off, the screen on Display On. Sleep Out is now sent only if the
+panel was put to sleep.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/gpu/drm/exynos/exynos8895_drm_decon.c | 71 ++++++++++++++++---
+ 1 file changed, 63 insertions(+), 8 deletions(-)
+
+diff --git a/drivers/gpu/drm/exynos/exynos8895_drm_decon.c b/drivers/gpu/drm/exynos/exynos8895_drm_decon.c
+index cc4240f89..b14fadea5 100644
+--- a/drivers/gpu/drm/exynos/exynos8895_drm_decon.c
++++ b/drivers/gpu/drm/exynos/exynos8895_drm_decon.c
+@@ -112,6 +112,8 @@ struct decon8895_context {
+ 	/* serialises panel commands and panel_on */
+ 	struct mutex panel_lock;
+ 	bool panel_on;
++	bool panel_slept;	/* Sleep In sent: Sleep Out before Display On */
++	bool boot_fb_black;	/* the bootloader framebuffer cleared (panel_sleep=0) */
+ 	/* bootloader framebuffer, scanned out while the CRTC is off */
+ 	u32 boot_fb;
+ 	u32 boot_src_size;
+@@ -216,6 +218,19 @@ static int decon8895_panel_set_brightness(struct decon8895_context *ctx,
+ 	return ret;
+ }
+ 
++/*
++ * Whether the panel sleeps (Sleep In) while the screen is off, or is only
++ * blanked (Display Off). Samsung's S6E3HA6 sleeps and wakes cleanly; some
++ * replacement OLEDs on the Galaxy S8 do not: after Sleep In their TE stops,
++ * and after Sleep Out the DSI host takes no more commands once TE is back,
++ * so the screen stays dark until a restart. Blanked, they keep TE and the
++ * bootloader's setup.
++ */
++static bool panel_sleep = true;
++module_param(panel_sleep, bool, 0644);
++MODULE_PARM_DESC(panel_sleep,
++		 "Sleep In while the screen is off (default); 0: Display Off only, for replacement panels");
++
+ static void decon8895_panel_on(struct decon8895_context *ctx)
+ {
+ 	int ret = 0;
+@@ -224,21 +239,55 @@ static void decon8895_panel_on(struct decon8895_context *ctx)
+ 	if (ctx->panel_on)
+ 		goto out;
+ 
+-	decon8895_dcs(ctx, ret, MIPI_DCS_EXIT_SLEEP_MODE);
+-	/* let the panel take at least one frame before showing it */
+-	msleep(20);
+-	ret = decon8895_panel_set_brightness(ctx,
+-					     backlight_get_brightness(ctx->bl));
++	if (ctx->panel_slept) {
++		decon8895_dcs(ctx, ret, MIPI_DCS_EXIT_SLEEP_MODE);
++		/* let the panel take at least one frame before showing it */
++		msleep(20);
++	}
++	if (!ret)
++		ret = decon8895_panel_set_brightness(ctx,
++						     backlight_get_brightness(ctx->bl));
+ 	decon8895_dcs(ctx, ret, S6E3HA6_KEY1, 0xa5, 0xa5);
+ 	decon8895_dcs(ctx, ret, MIPI_DCS_SET_DISPLAY_ON);
+ 	decon8895_dcs(ctx, ret, S6E3HA6_KEY1, 0x5a, 0x5a);
+ 	if (ret)
+ 		dev_err(ctx->dev, "failed to turn the panel on: %d\n", ret);
+ 	ctx->panel_on = true;
++	ctx->panel_slept = false;
+ out:
+ 	mutex_unlock(&ctx->panel_lock);
+ }
+ 
++/*
++ * Panels that ignore Display Off (replacement OLEDs, with panel_sleep=0)
++ * keep showing what is in their own frame memory. Send them one black
++ * frame: the bootloader framebuffer, which the IDMA falls back to anyway
++ * (decon8895_disable_plane), cleared once. The panel keeps its TE here, so
++ * the frame goes out on the next pulse.
++ */
++static void decon8895_scanout_black(struct decon8895_context *ctx)
++{
++	size_t size = (size_t)(ctx->boot_src_size & 0xffff) * 4 * ctx->height;
++	void *fb;
++
++	if (!ctx->boot_fb_black) {
++		fb = memremap(ctx->boot_fb, size, MEMREMAP_WC);
++		if (!fb) {
++			dev_warn(ctx->dev, "cannot map the bootloader framebuffer to clear it\n");
++			return;
++		}
++		memset(fb, 0, size);
++		wmb();
++		memunmap(fb);
++		ctx->boot_fb_black = true;
++	}
++	decon8895_scanout(ctx, ctx->boot_fb, ctx->boot_src_size, 0,
++			  IDMA_SIZE(ctx->width, ctx->height), IDMA_FMT_ARGB8888);
++	decon8895_request_update(ctx);
++	/* two TE periods: the frame is in the panel before Display Off */
++	msleep(40);
++}
++
+ static void decon8895_panel_off(struct decon8895_context *ctx)
+ {
+ 	int ret = 0;
+@@ -247,14 +296,20 @@ static void decon8895_panel_off(struct decon8895_context *ctx)
+ 	if (!ctx->panel_on)
+ 		goto out;
+ 
++	if (!panel_sleep)
++		decon8895_scanout_black(ctx);
+ 	decon8895_dcs(ctx, ret, S6E3HA6_KEY1, 0xa5, 0xa5);
+ 	decon8895_dcs(ctx, ret, MIPI_DCS_SET_DISPLAY_OFF);
+-	decon8895_dcs(ctx, ret, MIPI_DCS_ENTER_SLEEP_MODE);
++	if (panel_sleep)
++		decon8895_dcs(ctx, ret, MIPI_DCS_ENTER_SLEEP_MODE);
+ 	decon8895_dcs(ctx, ret, S6E3HA6_KEY1, 0x5a, 0x5a);
+ 	if (ret)
+ 		dev_err(ctx->dev, "failed to turn the panel off: %d\n", ret);
+-	/* the panel needs this long before it may be woken up again */
+-	msleep(120);
++	if (panel_sleep) {
++		/* the panel needs this long before it may be woken up again */
++		msleep(120);
++		ctx->panel_slept = true;
++	}
+ 	ctx->panel_on = false;
+ out:
+ 	mutex_unlock(&ctx->panel_lock);
+-- 
+2.56.1
+

@@ -15,6 +15,25 @@ BUSYBOX=/path/to/static/aarch64/busybox \
 ./installer/ztos build --target dreamlte
 ```
 
+## Replacement screens
+
+Some aftermarket OLEDs (cheap ones with big bezels, no double-tap-to-wake
+even on stock) stay dark after the first screen off until a restart. After
+Sleep In they stop their TE signal, which the display controller sends its
+frames on, and they ignore Display Off. Kernel patch 0009
+(`devices/samsung-dream/kernel/patches/`) adds an `exynosdrm.panel_sleep`
+option. On such a phone, turn panel sleep off once:
+
+```sh
+echo "options exynosdrm panel_sleep=0" | sudo tee /etc/modprobe.d/ztos-panel.conf
+sudo reboot
+```
+
+The panel is then never put to sleep. On screen off it is sent one black
+frame and Display Off, and on screen on Display On. Samsung's own panel
+keeps the default (sleep). Tested on an SM-G950F with such a screen
+(2026-12-07).
+
 ## Notes / Later
 - **Rear camera (`S5K2L2` + `73C3` companion + `CSIS0`)**: Not ported yet.
   Requires porting the `73C3` SPI companion firmware loader, `s5k2l2` sensor

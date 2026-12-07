@@ -39,6 +39,11 @@ Phone details are for the Galaxy S9 (starlte) unless an entry says otherwise.
 
 ### Fixed
 
+- Galaxy S8 with a replacement OLED: the screen stayed dark after the first
+  screen off. Kernel patch 0009 adds `exynosdrm.panel_sleep=0` (in
+  `/etc/modprobe.d/ztos-panel.conf`): the panel is no longer put to sleep,
+  keeps its TE, and is blanked with a black frame (see
+  `devices/samsung-dreamlte/README.md`, Replacement screens).
 - The App Store could not install anything on the S8+: pacman 7 sandboxes
   its downloads with Landlock, which the S8+ kernel did not have
   (`CONFIG_SECURITY_LANDLOCK` is now in `kernel/ztos.fragment`, and in the
