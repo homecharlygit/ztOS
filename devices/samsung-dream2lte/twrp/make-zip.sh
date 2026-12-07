@@ -15,6 +15,9 @@
 #   BUSYBOX  a static aarch64 busybox for the installer (with unzip, unxz,
 #            tar, sha256sum, blockdev, chroot), the one build-boot.sh used
 #   XZ_OPT   xz settings (default: -6 -T0)
+#   PASSWORD_HINT  the password the installer shows at the end (release
+#            builds: the documented default); unset, it shows none, so a
+#            personal password never goes into a zip
 #
 # Output: out/ztOS-dream2lte-<version>-<date>.zip (+ .sha256)
 set -euo pipefail
@@ -68,8 +71,8 @@ cp "$BOOTIMG" "$Z/boot.img"
 cp "$BUSYBOX" "$Z/busybox"
 cp "$LAYER/twrp/update-binary" "$STAGE/META-INF/com/google/android/update-binary"
 echo "# dummy: the installer is update-binary" > "$STAGE/META-INF/com/google/android/updater-script"
-printf 'ZTOS_VERSION="%s"\nBUILD_DATE=%s\nKERNEL_VERSION="%s"\nZTOS_USER="%s"\n' \
-	"$VERSION" "$DATE" "${KVER:-?}" "${USERNAME:-ztos}" > "$Z/build-info"
+printf 'ZTOS_VERSION="%s"\nBUILD_DATE=%s\nKERNEL_VERSION="%s"\nZTOS_USER="%s"\nZTOS_PASSWORD_HINT="%s"\n' \
+	"$VERSION" "$DATE" "${KVER:-?}" "${USERNAME:-ztos}" "${PASSWORD_HINT:-}" > "$Z/build-info"
 (cd "$Z" && sha256sum boot.img rootfs.tar.xz > sha256sums)
 
 # stored, not deflated: the root is xz already, and TWRP streams it
