@@ -1,0 +1,116 @@
+#!/sbin/sh
+# ztOS installer for the Samsung Galaxy S8 Exynos (SM-G950F, dreamlte).
+# Run from TWRP: Install -> this zip (or adb sideload).
+#
+#  - FORMATS USERDATA (internal storage) as ext4 labelled ztos-root, 1 MiB
+#    short of the end (Samsung's crypto footer stays clear, as
+#    zboot-firstboot expects), and unpacks ztOS's root filesystem there.
+#  - Flashes ztOS's mainline kernel to BOOT and checks it.
+#  - Leaves RECOVERY (TWRP) alone: the first boot copies the Samsung
+#    firmware from VENDOR and the CPU frequency plugin from the Samsung
+#    kernel in RECOVERY (ztos-d2l-firmware), then reboots once. The zip
+#    holds no Samsung firmware.
+# Afterwards: Reboot -> System.
+#
+# Modelled on dream2lte-mainline's ARMtix installer.
+
+OUTFD=$2
+ZIP=$3
+W=/tmp/ztos-install
+ROOT=/ztos_root
+LABEL=ztos-root
+
+ui() { printf 'ui_print %s\nui_print\n' "$*" > /proc/self/fd/$OUTFD; }
+progress() { printf 'set_progress %s\n' "$1" > /proc/self/fd/$OUTFD; }
+cleanup() { umount $ROOT 2>/dev/null; rm -rf $W; }
+abort() { ui " "; ui "!!! ERROR: $*"; cleanup; exit 1; }
+
+ui "=============================================="
+ui "  ztOS for the Galaxy S8 (dreamlte)"
+ui "=============================================="
+
+rm -rf $W; mkdir -p $W
+unzip -o "$ZIP" ztos/busybox -d $W >/dev/null 2>&1 || abort "cannot unpack busybox"
+BB=$W/ztos/busybox
+chmod 755 $BB
+$BB unzip -o "$ZIP" ztos/boot.img ztos/caps.txt ztos/build-info ztos/sha256sums \
+	-d $W >/dev/null 2>&1 || abort "cannot unpack the installer's files"
+. $W/ztos/build-info 2>/dev/null
+ui "ztOS ${ZTOS_VERSION:-?}, built ${BUILD_DATE:-?}, kernel ${KERNEL_VERSION:-?}"
+
+# ---------------------------------------------------------------- checks
+BL=$(getprop ro.boot.bootloader)
+[ -z "$BL" ] && BL=$(getprop ro.bootloader)
+case "$BL" in
+	G950F*) ui "Device: SM-G950F ($BL)" ;;
+	*) abort "this zip is only for the Galaxy S8 Exynos (SM-G950F); the bootloader is '$BL'" ;;
+esac
+P=/dev/block/platform/11120000.ufs/by-name
+[ -e $P/BOOT ] || P=/dev/block/by-name
+BOOT=$(readlink -f $P/BOOT)
+DATA=$(readlink -f $P/USERDATA)
+[ -b "$BOOT" ] || abort "BOOT partition not found"
+[ -b "$DATA" ] || abort "USERDATA partition not found"
+ui "USERDATA: $DATA"
+
+ui "Checking the zip ..."
+want() { $BB grep " $1\$" $W/ztos/sha256sums | cut -d' ' -f1; }
+[ "$($BB sha256sum < $W/ztos/boot.img | cut -d' ' -f1)" = "$(want boot.img)" ] ||
+	abort "boot.img checksum mismatch"
+[ "$($BB unzip -p "$ZIP" ztos/rootfs.tar.xz | $BB sha256sum | cut -d' ' -f1)" = "$(want rootfs.tar.xz)" ] ||
+	abort "rootfs.tar.xz checksum mismatch (a damaged download?)"
+progress 0.10
+
+# ---------------------------------------------------------------- format
+ui " "
+ui "Formatting internal storage (USERDATA) ..."
+for m in /sdcard /data/media /data /storage/emulated; do umount -l $m 2>/dev/null; done
+grep -q " /data " /proc/mounts && abort "/data is still mounted (busy)"
+# in 512-byte sectors: TWRP's sh does 32-bit arithmetic, and the size in
+# bytes (about 42 GB) would overflow it
+SECTORS=$($BB blockdev --getsz $DATA)
+BLOCKS=$((SECTORS / 8 - 256))
+[ "$BLOCKS" -gt 2000000 ] || abort "USERDATA looks too small ($SECTORS sectors)"
+MKE2FS=$(command -v mke2fs || echo /sbin/mke2fs)
+out=$($MKE2FS -F -t ext4 -b 4096 -L $LABEL -m 1 $DATA $BLOCKS 2>&1) ||
+	abort "mke2fs failed: $(echo "$out" | tail -1)"
+mkdir -p $ROOT
+mount -t ext4 $DATA $ROOT || abort "cannot mount the new filesystem"
+progress 0.15
+
+# ---------------------------------------------------------------- root
+ui "Installing ztOS (several minutes) ..."
+$BB unzip -p "$ZIP" ztos/rootfs.tar.xz | $BB unxz -c | $BB tar -xpf - -C $ROOT ||
+	abort "unpacking the root filesystem failed"
+[ -x $ROOT/usr/lib/systemd/systemd ] || abort "the root filesystem is incomplete"
+progress 0.85
+
+ui "Restoring file capabilities ..."
+n=0
+while read -r path caps; do
+	[ -n "$path" ] || continue
+	$BB chroot $ROOT /usr/bin/setcap "$caps" "$path" 2>/dev/null && n=$((n + 1))
+done < $W/ztos/caps.txt
+ui "  $n of $($BB wc -l < $W/ztos/caps.txt)"
+touch $ROOT/etc/zboot-firstboot
+sync
+umount $ROOT || { sync; umount -l $ROOT; }
+progress 0.90
+
+# ---------------------------------------------------------------- kernel
+ui "Flashing ztOS's kernel to BOOT ..."
+$BB dd if=$W/ztos/boot.img of=$BOOT bs=1M 2>/dev/null || abort "writing BOOT failed"
+sync
+SZ=$($BB wc -c < $W/ztos/boot.img)
+[ "$($BB head -c $SZ $BOOT | $BB sha256sum | cut -d' ' -f1)" = "$(want boot.img)" ] ||
+	abort "BOOT does not match boot.img: flash the zip again"
+progress 1.0
+
+ui " "
+ui "Done. Now: Reboot -> System"
+ui "  The first start copies the firmware and reboots once."
+ui "  Login: ${ZTOS_USER:-ztos} / ${ZTOS_USER:-ztos} (change it with passwd)"
+ui "  SSH over USB: 172.16.42.1"
+ui "  Keep TWRP in RECOVERY."
+cleanup
+exit 0
