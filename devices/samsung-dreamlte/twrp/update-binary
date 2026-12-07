@@ -109,7 +109,11 @@ progress 1.0
 ui " "
 ui "Done. Now: Reboot -> System"
 ui "  The first start copies the firmware and reboots once."
-ui "  Login: ${ZTOS_USER:-ztos} / ${ZTOS_USER:-ztos} (change it with passwd)"
+if [ -n "${ZTOS_PASSWORD_HINT:-}" ]; then
+	ui "  Login: ${ZTOS_USER:-ztos} / $ZTOS_PASSWORD_HINT (change it with passwd)"
+else
+	ui "  Login: ${ZTOS_USER:-ztos}, with the password chosen when the image was built"
+fi
 ui "  SSH over USB: 172.16.42.1"
 ui "  Keep TWRP in RECOVERY."
 cleanup
