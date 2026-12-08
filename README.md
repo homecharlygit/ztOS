@@ -49,6 +49,7 @@ tree, and `scripts/split/split.py` cuts it into them.
 | [ztos-devices](https://github.com/Zerone-Laboratories/ztos-devices) | ztConflo's registry of phones |
 | [ztconflo](https://github.com/Zerone-Laboratories/ztconflo) | builds ztOS for other phones, from the GSI (`--gsi`) |
 | `devices/samsung-dream2lte` (this fork) | the Galaxy S8+'s device layer: kernel patches and build, firmware copy, ztOSIAL manifest |
+| `devices/samsung-hero2lte` (branch `samsung-hero2lte`) | the Galaxy S7 edge (Exynos 8890): bring-up kernel and boot image only, see [its README](devices/samsung-hero2lte/README.md) |
 
 ## Screenshots
 
@@ -70,7 +71,7 @@ From the Galaxy S8+ (SM-G955F) running this fork, taken on the phone with
 | | |
 |---|---|
 | `ial/` | ztOSIAL: the hardware interfaces between the GSI and a phone ([ial/README.md](ial/README.md)) |
-| `devices/` | device layers: `samsung-dream2lte` (the S8+), `fujitsu-arrows-tab` and `qemu-virt` |
+| `devices/` | device layers: `samsung-dream2lte` (the S8+), `samsung-hero2lte` (the S7 edge, bring-up), `fujitsu-arrows-tab` and `qemu-virt` |
 | `devices/samsung-dream2lte/kernel/` | the S8+'s boot image: mainline with dream2lte-mainline's patches and ztOS's own (`patches/`), built by `build-boot.sh` |
 | `installer/` | `ztos`, the installer: builds ztOS, installs it in QEMU or on a PC, builds the S8+'s system |
 | `os/` | what makes the system ztOS: its packages, files (identity, session, updater, default tiles, fonts) and apps (Welcome, Updates) |

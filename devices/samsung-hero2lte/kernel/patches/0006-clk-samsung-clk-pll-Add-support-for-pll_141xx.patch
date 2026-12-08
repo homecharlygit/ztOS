@@ -1,0 +1,58 @@
+From 934f0ec46ad447f3861cb982c046a4c9c0748189 Mon Sep 17 00:00:00 2001
+From: Ivaylo Ivanov <ivo.ivanov.ivanov1@gmail.com>
+Date: Fri, 17 Oct 2025 19:13:30 +0300
+Subject: [PATCH 08/20] clk: samsung: clk-pll: Add support for pll_141xx
+
+The PLL is similar to pll_35xx, with the exception of a different
+Locktime - 150 instead of 270, as with pll_142xx.
+
+When defining a PLL, the "con" parameter should be set to CON0
+register, like this:
+
+PLL(pll_141xx, CLK_FOUT_SHARED0_PLL, "fout_shared0_pll", "oscclk",
+    PLL_LOCKTIME_PLL_SHARED0, PLL_CON0_PLL_SHARED0,
+    pll_shared0_rate_table),
+
+Signed-off-by: Ivaylo Ivanov <ivo.ivanov.ivanov1@gmail.com>
+---
+ drivers/clk/samsung/clk-pll.c | 4 +++-
+ drivers/clk/samsung/clk-pll.h | 1 +
+ 2 files changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/clk/samsung/clk-pll.c b/drivers/clk/samsung/clk-pll.c
+index e74552846..0d8ccc592 100644
+--- a/drivers/clk/samsung/clk-pll.c
++++ b/drivers/clk/samsung/clk-pll.c
+@@ -274,7 +274,8 @@ static int samsung_pll35xx_set_rate(struct clk_hw *hw, unsigned long drate,
+ 	}
+ 
+ 	/* Set PLL lock time. */
+-	if (pll->type == pll_142xx || pll->type == pll_1017x || pll->type == pll_a9fracm)
++	if (pll->type == pll_142xx || pll->type == pll_1017x ||
++	    pll->type == pll_a9fracm || pll->type == pll_141xx)
+ 		writel_relaxed(rate->pdiv * PLL142XX_LOCK_FACTOR,
+ 			pll->lock_reg);
+ 	else
+@@ -1633,6 +1634,7 @@ static void __init _samsung_clk_register_pll(struct samsung_clk_provider *ctx,
+ 	case pll_1451x:
+ 	case pll_1452x:
+ 	case pll_142xx:
++	case pll_141xx:
+ 	case pll_1017x:
+ 	case pll_a9fracm:
+ 		pll->enable_offs = PLL35XX_ENABLE_SHIFT;
+diff --git a/drivers/clk/samsung/clk-pll.h b/drivers/clk/samsung/clk-pll.h
+index d6eb32466..5d5a49c95 100644
+--- a/drivers/clk/samsung/clk-pll.h
++++ b/drivers/clk/samsung/clk-pll.h
+@@ -51,6 +51,7 @@ enum samsung_pll_type {
+ 	pll_4311,
+ 	pll_1017x,
+ 	pll_1031x,
++	pll_141xx,
+ 	pll_a9fracm,
+ 	pll_a9fraco,
+ };
+-- 
+2.56.1
+

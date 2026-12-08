@@ -1,0 +1,120 @@
+#!/bin/busybox sh
+# ztOS initramfs for the Galaxy S7 edge (hero2lte): find the root filesystem
+# and switch to it, or stay up as a bring-up shell.
+#
+# Where the root is looked for, in order:
+#   1. ztos.root=<dev> on the command line
+#   2. the USERDATA partition (by GPT name), once the 8890's UFS is supported
+#   3. an ext4 filesystem labelled "ztos-root" (an SD card partition)
+# Without one, the phone stays in the initramfs: a shell on the screen
+# (tty1) and a telnet shell over USB (NCM, 172.16.42.1). Nothing reboots by
+# itself, so the screen can be read.
+/bin/busybox --install -s /bin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+mkdir -p /dev/pts && mount -t devpts devpts /dev/pts
+
+log() { echo "ztos-initramfs: $*" > /dev/kmsg; echo "ztos-initramfs: $*" > /dev/tty1 2>/dev/null; }
+
+root=
+init=/sbin/init
+for arg in $(cat /proc/cmdline); do
+	case $arg in
+	ztos.root=*) root=${arg#*=} ;;
+	ztos.init=*) init=${arg#*=} ;;
+	esac
+done
+
+find_userdata() {
+	for u in /sys/class/block/*/uevent; do
+		if grep -qx 'PARTNAME=USERDATA' "$u" 2>/dev/null; then
+			sed -n 's/^DEVNAME=//p' "$u"
+			return 0
+		fi
+	done
+	return 1
+}
+
+find_label() {
+	for b in /sys/class/block/*; do
+		d=/dev/${b##*/}
+		[ -b "$d" ] || continue
+		if blkid "$d" 2>/dev/null | grep -q 'LABEL="ztos-root"'; then
+			echo "$d"
+			return 0
+		fi
+	done
+	return 1
+}
+
+mode=$(tr '\0' '\n' < /proc/device-tree/chosen/dream2lte,sboot-mode 2>/dev/null | head -n 1)
+log "S-Boot boot mode: ${mode:-unknown}, kernel $(uname -r)"
+
+# the SD card takes a moment to be detected (card-detect-delay)
+if [ -z "$root" ]; then
+	for i in $(seq 1 50); do
+		dev=$(find_userdata) && [ -b "/dev/$dev" ] && { root=/dev/$dev; break; }
+		dev=$(find_label) && { root=$dev; break; }
+		sleep 0.2
+	done
+fi
+
+if [ -n "$root" ]; then
+	log "root: $root"
+	mkdir -p /newroot
+	if mount -t ext4 -o rw "$root" /newroot; then
+		if [ -e "/newroot$init" ] || [ -L "/newroot$init" ]; then
+			log "switching to $root $init"
+			umount /dev/pts
+			mount --move /dev /newroot/dev
+			umount /sys /proc
+			exec switch_root /newroot "$init"
+		fi
+		log "$init not found on $root"
+		umount /newroot
+	else
+		log "cannot mount $root"
+	fi
+else
+	log "no root filesystem (no USERDATA, no ztos-root label)"
+fi
+
+# ---- bring-up shell -----------------------------------------------------------
+# USB: NCM + ACM gadget, the same IDs and addresses as ztOS's zboot-usb-gadget
+usb_gadget() {
+	mount -t configfs none /sys/kernel/config 2>/dev/null
+	G=/sys/kernel/config/usb_gadget/ztos
+	mkdir -p $G || return 1
+	echo 0x1d6b > $G/idVendor
+	echo 0x0104 > $G/idProduct
+	mkdir -p $G/strings/0x409
+	echo ztOS > $G/strings/0x409/manufacturer
+	echo "ztOS hero2lte initramfs" > $G/strings/0x409/product
+	echo ztos > $G/strings/0x409/serialnumber
+	mkdir -p $G/configs/c.1/strings/0x409 $G/functions/ncm.usb0 $G/functions/acm.usb0
+	echo ncm+acm > $G/configs/c.1/strings/0x409/configuration
+	echo 02:5a:42:00:00:01 > $G/functions/ncm.usb0/dev_addr
+	echo 02:5a:42:00:00:02 > $G/functions/ncm.usb0/host_addr
+	ln -s $G/functions/ncm.usb0 $G/configs/c.1/
+	ln -s $G/functions/acm.usb0 $G/configs/c.1/
+	for i in $(seq 1 50); do
+		udc=$(ls /sys/class/udc 2>/dev/null | head -n 1)
+		[ -n "$udc" ] && break
+		sleep 0.2
+	done
+	[ -n "$udc" ] || { log "no USB device controller"; return 1; }
+	echo "$udc" > $G/UDC || return 1
+	sleep 1
+	ifconfig usb0 172.16.42.1 netmask 255.255.255.0 up &&
+		telnetd -l /bin/sh -b 172.16.42.1 &&
+		log "USB: telnet 172.16.42.1 (NCM), serial on ttyGS0"
+	getty -n -l /bin/sh 115200 ttyGS0 > /dev/null 2>&1 &
+}
+usb_gadget || log "USB gadget failed"
+
+log "bring-up shell on this screen; reboot to TWRP with: rbt recovery"
+while true; do
+	setsid sh -c 'exec sh </dev/tty1 >/dev/tty1 2>&1'
+	sleep 1
+done

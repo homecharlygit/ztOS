@@ -29,6 +29,11 @@ Phone details are for the Galaxy S9 (starlte) unless an entry says otherwise.
 - Devices lists the S8+'s backlight, charger, motor and LED.
 - The Galaxy S8 (SM-G950F, dreamlte) on its own branch, `samsung-dreamlte`,
   by WollyDev24 (PR 2).
+- The Galaxy S7 edge (SM-G935F, hero2lte, Exynos 8890) on its own branch,
+  `samsung-hero2lte`: bring-up only, not booted yet. Mainline 7.3 with Ivaylo
+  Ivanov's Exynos 8890 and S2MPS16 series (rebased onto 7.3), a hero2lte
+  device tree built on his herolte one, a bring-up initramfs (USB telnet when
+  there is no root) and `devices/samsung-hero2lte/kernel/build-boot.sh`.
 
 ### Removed
 
