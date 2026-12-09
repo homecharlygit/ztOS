@@ -113,7 +113,23 @@ usb_gadget() {
 }
 usb_gadget || log "USB gadget failed"
 
-log "bring-up shell on this screen; reboot to TWRP with: rbt recovery"
+# what is still waiting on something, on the screen (there is no other way to
+# read it without USB)
+mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
+if [ -s /sys/kernel/debug/devices_deferred ]; then
+	log "deferred devices:"
+	cat /sys/kernel/debug/devices_deferred > /dev/tty1
+	cat /sys/kernel/debug/devices_deferred > /dev/kmsg
+fi
+
+# no touch and no keyboard: any button press reboots to TWRP
+for ev in /dev/input/event*; do
+	[ -c "$ev" ] || continue
+	( dd if="$ev" bs=24 count=1 > /dev/null 2>&1 && log "button: rebooting to TWRP" &&
+		sleep 1 && /bin/rbt recovery ) &
+done
+
+log "bring-up shell on this screen; any button reboots to TWRP"
 while true; do
 	setsid sh -c 'exec sh </dev/tty1 >/dev/tty1 2>&1'
 	sleep 1

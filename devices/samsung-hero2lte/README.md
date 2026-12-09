@@ -1,7 +1,9 @@
 # ztOS device layer: Samsung Galaxy S7 edge (SM-G935F, hero2lte)
 
-**Status: bring-up, never booted on a phone.** This branch has a kernel and a
-boot image builder only; there is no system layer, zip or installer yet.
+**Status: bring-up. Boots to the initramfs on an SM-G935F** (board rev 9,
+S-Boot G935FXXS8ETCM, 2026-12-08): the 4 A53 cores, S-Boot's framebuffer
+through simpledrm, the S2MPS16 PMIC and RTC, the keys. This branch has a kernel
+and a boot image builder only; there is no system layer, zip or installer yet.
 Keep TWRP in RECOVERY and a backup of BOOT and EFS before trying anything.
 
 Only the Exynos SM-G935F (and probably G935FD, untested). The US SM-G935U/V/T
@@ -21,13 +23,17 @@ None of it is in a public git tree, so the patches come from
 patchwork.kernel.org (series 1002186, 1002209, 1012973, 1002211, 1002166), with
 the binding documents left out where they no longer applied, and the driver
 hunks rebased by hand onto 7.3 (`clk-pll`, `sec-common`, `sec-i2c`,
-`clk-s2mps11`, `rtc-s5m`, `s2mps11`). Authorship is kept: 13 of the 15 patches
+`clk-s2mps11`, `rtc-s5m`, `s2mps11`). Authorship is kept: 13 of the 16 patches
 are Ivaylo's.
 
-ztOS adds two:
+ztOS adds three:
 
 - `0014`: mainline's `sec-common` now passes the RTC alarm IRQ as a resource;
   the S2MPS16 cell is given it like the S2MPS13-15.
+- `0016`: mainline's `s2mps11` finds each regulator's node through
+  `.of_match`/`.regulators_node`; the v1 S2MPS16 descriptors set neither, so
+  none of its regulators got its DT node, and the SD card (`vqmmc` = ldo2) and
+  USB (`vdd10`/`vdd33` = ldo4/ldo6) deferred forever (seen on the first boot).
 - `0015`: `exynos8890-hero2lte.dts`. Samsung's own universal8890 kernel builds
   the S7 and S7 edge from the same `exynos8890-herolte_common.dtsi`; their board
   files only differ in touch-ID pins, camera clock drive strengths and the
@@ -47,10 +53,10 @@ control, the big cores.
 
 | File | What it does |
 |---|---|
-| `kernel/patches/` | the 15 patches above, on mainline `a804c5742bff` (7.3, the start of the 7.4 merge window; the same base as dream2lte) |
+| `kernel/patches/` | the 16 patches above, on mainline `a804c5742bff` (7.3, the start of the 7.4 merge window; the same base as dream2lte) |
 | `kernel/hero2lte.fragment` | the board config: only Exynos, simpledrm, pstore, reboot modes, S2MPS16 + MAX77838, SD card, USB gadget; hangs and oopses reboot |
 | `kernel/ztos.fragment` | the GSI's kernel contract, as for the S8+, with module version `-ztos-hero2lte` |
-| `kernel/init` | the initramfs: root from `ztos.root=`, USERDATA (once UFS works) or an ext4 labelled `ztos-root` (an SD card partition). Without one it stays up: logs on the screen, and a USB NCM link with telnet on 172.16.42.1 (the same IDs and addresses as `zboot-usb-gadget`) |
+| `kernel/init` | the initramfs: root from `ztos.root=`, USERDATA (once UFS works) or an ext4 labelled `ztos-root` (an SD card partition). Without one it stays up: logs on the screen, and a USB NCM link with telnet on 172.16.42.1 (the same IDs and addresses as `zboot-usb-gadget`); the devices still waiting on probe deferral are printed on the screen, and any button reboots to TWRP |
 | `kernel/build-boot.sh` | applies the patches, merges the config, checks the GSI's kernel contract, builds Image, modules and DTB, and packs `out/ztos-hero2lte-boot.img` with dream2lte-mainline's boot shim retargeted at the 8890 |
 
 ## Building
@@ -80,9 +86,8 @@ the 8890:
 | PMU INFORM2/3 (reboot reason) | 0x16480808/0c | 0x105c0808/0c | `exynos8890.dtsi` (PMU at 0x105c0000) |
 | framebuffer | 0xcc000000 | 0xe2a00000 | herolte DTS, uniLoader |
 
-Unverified: that S-Boot on the 8890 hands its DTB at 0x8a000000 like the
-8895's. If it doesn't, the shim reports `no-dtb` as the boot mode, and only
-charger-mode detection is lost.
+S-Boot on the 8890 hands its DTB at 0x8a000000 like the 8895's: the first
+boot reported the boot mode `none`, not `no-dtb`.
 
 ## Bring-up plan
 
