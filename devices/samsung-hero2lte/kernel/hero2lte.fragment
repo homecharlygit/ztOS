@@ -62,7 +62,7 @@ CONFIG_ARCH_EXYNOS=y
 # ---- the command line: S-Boot's is ignored -----------------------------------
 # clk_/pd_/regulator_ignore_unused: the drivers only know part of the SoC and
 # its rails; whatever the bootloader left on (the panel, UFS) must stay on
-CONFIG_CMDLINE="console=tty0 loglevel=7 panic=10 pstore.compress=none clk_ignore_unused pd_ignore_unused regulator_ignore_unused"
+CONFIG_CMDLINE="console=tty0 loglevel=7 panic=10 pstore.compress=none log_buf_len=4M clk_ignore_unused pd_ignore_unused regulator_ignore_unused"
 CONFIG_CMDLINE_FORCE=y
 CONFIG_BLK_DEV_INITRD=y
 CONFIG_INITRAMFS_COMPRESSION_GZIP=y
