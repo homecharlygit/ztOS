@@ -3,7 +3,8 @@
 **Status: bring-up. Boots to the initramfs on an SM-G935F** (board rev 9,
 S-Boot G935FXXS8ETCM, 2026-12-08): the 4 A53 cores, 4 GB of RAM, S-Boot's
 framebuffer through simpledrm, the S2MPS16 PMIC and RTC, the keys, the SD
-controller, and USB device mode (NCM + ACM, a shell on 172.16.42.1 port 23)
+controller, the internal UFS storage (Toshiba THGBF7G8K4LBATRA, 32 GB, HS-G3
+rate B, one lane; all 18 GPT partitions), and USB device mode (NCM + ACM, a shell on 172.16.42.1 port 23)
 once the initramfs has closed the MAX77854 MUIC's switch. This branch has a kernel
 and a boot image builder only; there is no system layer, zip or installer yet.
 Keep TWRP in RECOVERY and a backup of BOOT and EFS before trying anything.
@@ -58,7 +59,7 @@ What that gives, on paper: the 4 Cortex-A53 cores (the Mongoose cores are left
 off upstream: their TLB erratum), S-Boot's framebuffer through simpledrm, the
 keys, the PMICs, the microSD card, USB device mode, the watchdog, pstore.
 
-**Missing:** UFS (the internal storage), a display driver (no brightness or
+**Missing:** a display driver (no brightness or
 screen off), the GPU, touch, Wi-Fi, Bluetooth, audio, modem, sensors, charging
 control, the big cores.
 
@@ -111,8 +112,9 @@ boot reported the boot mode `none`, not `no-dtb`.
    (`ip a` on the PC shows an NCM interface, `nc 172.16.42.1 23`).
 4. If the screen stays black, the next boot of TWRP has the last kernel log in
    `/sys/fs/pstore` (ramoops at 0x92000000).
-5. Then: the root on a microSD card, and UFS (Exynos 8890 UFS host + PHY, the
-   way dream2lte-mainline added the 8895's).
+5. UFS works (patches 0018-0020). With it the initramfs finds USERDATA, and
+   mounts it read-only (no journal replay), but only switches to it if it
+   holds ztOS; Android's userdata is left alone. Next: a ztOS root.
 
 ## Credits
 
