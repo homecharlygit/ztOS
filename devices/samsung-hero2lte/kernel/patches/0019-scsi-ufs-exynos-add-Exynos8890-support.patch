@@ -1,7 +1,7 @@
-From 7d0adac41c55bf1ec3d06fd9f253d3867ed3a1a5 Mon Sep 17 00:00:00 2001
+From 6c16f7b5050ce79689456e4cb1a502bf9ddd99e0 Mon Sep 17 00:00:00 2001
 From: homecharlygit <carlosjs12@proton.me>
 Date: Tue, 8 Dec 2026 19:13:57 -0600
-Subject: [PATCH] scsi: ufs: exynos: add Exynos8890 support
+Subject: [PATCH 19/19] scsi: ufs: exynos: add Exynos8890 support
 
 The Exynos8890's UFS host and PHY are programmed exactly like the
 Exynos7's, but its UFS Protector (FMP/SMU) belongs to the secure world:
