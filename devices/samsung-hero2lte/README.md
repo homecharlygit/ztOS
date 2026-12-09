@@ -33,13 +33,13 @@ None of it is in a public git tree, so the patches come from
 patchwork.kernel.org (series 1002186, 1002209, 1012973, 1002211, 1002166), with
 the binding documents left out where they no longer applied, and the driver
 hunks rebased by hand onto 7.3 (`clk-pll`, `sec-common`, `sec-i2c`,
-`clk-s2mps11`, `rtc-s5m`, `s2mps11`). Authorship is kept: 13 of the 24 patches
+`clk-s2mps11`, `rtc-s5m`, `s2mps11`). Authorship is kept: 13 of the 25 patches
 are Ivaylo's.
 
 The whole tree, with authorship, is published as
 [samsung-hero2lte-mainline](https://github.com/homecharlygit/samsung-hero2lte-mainline).
 
-ztOS adds eleven:
+ztOS adds twelve:
 
 - `0014`: mainline's `sec-common` now passes the RTC alarm IRQ as a resource;
   the S2MPS16 cell is given it like the S2MPS13-15.
@@ -76,6 +76,11 @@ ztOS adds eleven:
   panel's refresh, so a fast change can tear.
 - `0024`: the touchscreen's I2C bus at 400 kHz, as on Samsung's kernel
   (mainline's hsi2c defaults to 100 kHz without `clock-frequency`).
+- `0025`: `simpledrm` gets a 60 Hz vblank from the DRM helpers' timer, and
+  the flip event `0023` moved before the copy is armed for the next vblank.
+  Without it ztMETRO drew about 70 frames a second against a 60 Hz panel,
+  and a frame was skipped every few refreshes (choppy, though every frame
+  was on time); now it draws one per refresh, about 17 ms apart.
 - `0015`: `exynos8890-hero2lte.dts`. Samsung's own universal8890 kernel builds
   the S7 and S7 edge from the same `exynos8890-herolte_common.dtsi`; their board
   files only differ in touch-ID pins, camera clock drive strengths and the

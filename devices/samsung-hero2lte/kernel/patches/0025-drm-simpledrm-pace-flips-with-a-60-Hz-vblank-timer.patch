@@ -1,0 +1,104 @@
+From 9c522e65858c23cf00bea31069617fe10b38b67b Mon Sep 17 00:00:00 2001
+From: homecharlygit <carlosjs12@proton.me>
+Date: Wed, 9 Dec 2026 17:24:03 -0600
+Subject: [PATCH] drm/simpledrm: pace flips with a 60 Hz vblank timer
+
+Without a vblank, the flip event comes as soon as a frame has been
+copied into the framebuffer. With the copy overlapping the drawing, the
+compositor on the Galaxy S7 ran at about 70 frames a second against a
+60 Hz panel, so every few refreshes one frame never showed: animations
+looked choppy although every frame was on time.
+
+Give simpledrm a vblank from the helpers' timer, at the mode's 60 Hz,
+and arm the flip event for the next vblank before the copy (sent at
+once only without a vblank). The compositor now draws one frame per
+refresh, still while the previous one is copied.
+---
+ drivers/gpu/drm/sysfb/drm_sysfb_modeset.c | 23 ++++++++++++++---------
+ drivers/gpu/drm/sysfb/simpledrm.c         | 14 ++++++++++++++
+ 2 files changed, 28 insertions(+), 9 deletions(-)
+
+diff --git a/drivers/gpu/drm/sysfb/drm_sysfb_modeset.c b/drivers/gpu/drm/sysfb/drm_sysfb_modeset.c
+index dd8ea2a3d..d5ea61d28 100644
+--- a/drivers/gpu/drm/sysfb/drm_sysfb_modeset.c
++++ b/drivers/gpu/drm/sysfb/drm_sysfb_modeset.c
+@@ -412,19 +412,24 @@ void drm_sysfb_plane_helper_atomic_update(struct drm_plane *plane, struct drm_at
+ 		goto out_drm_gem_fb_end_cpu_access;
+ 
+ 	/*
+-	 * There is no vblank: the event would be faked once the copy below is
+-	 * done, and the compositor waits for it before drawing its next frame,
+-	 * so drawing and copying took turns (on the Galaxy S7, 14 ms each).
+-	 * Send it now instead. This copy reads only this commit's buffer,
+-	 * which the compositor keeps until the next event, and the next
+-	 * commit's copy waits for this one (the helpers' commit dependencies),
+-	 * so the buffer the compositor gets back is never being read.
++	 * Hand the event over before the copy below, not after it: the
++	 * compositor waits for it before drawing its next frame, so drawing
++	 * and copying took turns (on the Galaxy S7, 14 ms each). With a vblank
++	 * (timer), it is armed for the next one, which paces the compositor at
++	 * the refresh rate while it draws during the copy; without, it is sent
++	 * now. This copy reads only this commit's buffer, which the compositor
++	 * keeps until the next event, and the next commit's copy waits for
++	 * this one (the helpers' commit dependencies), so the buffer the
++	 * compositor gets back is never being read.
+ 	 */
+-	if (crtc_state->no_vblank && crtc_state->event) {
++	if (crtc_state->event) {
+ 		unsigned long flags;
+ 
+ 		spin_lock_irqsave(&dev->event_lock, flags);
+-		drm_crtc_send_vblank_event(plane_state->crtc, crtc_state->event);
++		if (!crtc_state->no_vblank && drm_crtc_vblank_get(plane_state->crtc) == 0)
++			drm_crtc_arm_vblank_event(plane_state->crtc, crtc_state->event);
++		else
++			drm_crtc_send_vblank_event(plane_state->crtc, crtc_state->event);
+ 		crtc_state->event = NULL;
+ 		spin_unlock_irqrestore(&dev->event_lock, flags);
+ 	}
+diff --git a/drivers/gpu/drm/sysfb/simpledrm.c b/drivers/gpu/drm/sysfb/simpledrm.c
+index 21ddf4502..fa1ac358d 100644
+--- a/drivers/gpu/drm/sysfb/simpledrm.c
++++ b/drivers/gpu/drm/sysfb/simpledrm.c
+@@ -31,6 +31,8 @@
+ #include <drm/drm_of.h>
+ #include <drm/drm_print.h>
+ #include <drm/drm_probe_helper.h>
++#include <drm/drm_vblank.h>
++#include <drm/drm_vblank_helper.h>
+ 
+ #include "drm_sysfb_helper.h"
+ 
+@@ -585,10 +587,12 @@ static const struct drm_plane_funcs simpledrm_primary_plane_funcs = {
+ 
+ static const struct drm_crtc_helper_funcs simpledrm_crtc_helper_funcs = {
+ 	DRM_SYSFB_CRTC_HELPER_FUNCS,
++	DRM_CRTC_HELPER_VBLANK_FUNCS,
+ };
+ 
+ static const struct drm_crtc_funcs simpledrm_crtc_funcs = {
+ 	DRM_SYSFB_CRTC_FUNCS,
++	DRM_CRTC_VBLANK_TIMER_FUNCS,
+ 	.destroy = drm_crtc_cleanup,
+ };
+ 
+@@ -876,6 +880,16 @@ static struct simpledrm_device *simpledrm_device_create(struct drm_driver *drv,
+ 	if (ret)
+ 		return ERR_PTR(ret);
+ 
++	/*
++	 * A vblank from a timer at the mode's 60 Hz: without one, the flip
++	 * event comes as soon as a frame is copied, and a compositor drawing
++	 * faster than the panel refreshes (70 frames a second on the Galaxy
++	 * S7) skips a refresh every few frames, which looks choppy.
++	 */
++	ret = drm_vblank_init(dev, 1);
++	if (ret)
++		return ERR_PTR(ret);
++
+ 	drm_mode_config_reset(dev);
+ 
+ 	return sdev;
+-- 
+2.56.1
+
