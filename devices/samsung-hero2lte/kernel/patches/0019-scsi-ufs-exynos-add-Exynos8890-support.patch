@@ -1,0 +1,98 @@
+From 7d0adac41c55bf1ec3d06fd9f253d3867ed3a1a5 Mon Sep 17 00:00:00 2001
+From: homecharlygit <carlosjs12@proton.me>
+Date: Tue, 8 Dec 2026 19:13:57 -0600
+Subject: [PATCH] scsi: ufs: exynos: add Exynos8890 support
+
+The Exynos8890's UFS host and PHY are programmed exactly like the
+Exynos7's, but its UFS Protector (FMP/SMU) belongs to the secure world:
+exynos_ufs_config_smu() writing UFSPRSECURITY raised an SError on the
+Galaxy S7 edge. Samsung's universal8890 kernel asks EL3 instead, with the
+SIP calls it shares with the 7420 (SMC_CMD_FMP FMP_SECURITY with the
+descriptors off, then SMC_CMD_SMU FMP_SMU_INIT with the SMU off).
+
+Add an 8890 variant of the Exynos7 data with EXYNOS_UFS_OPT_UFSPR_SECURE
+(no direct UFSP writes) and a drv_init making those two calls.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/ufs/host/ufs-exynos.c | 57 +++++++++++++++++++++++++++++++++++
+ 1 file changed, 57 insertions(+)
+
+diff --git a/drivers/ufs/host/ufs-exynos.c b/drivers/ufs/host/ufs-exynos.c
+index b2f65c465..96eef225b 100644
+--- a/drivers/ufs/host/ufs-exynos.c
++++ b/drivers/ufs/host/ufs-exynos.c
+@@ -2223,6 +2223,61 @@ static const struct exynos_ufs_drv_data exynos_ufs_drvs = {
+ 	.post_pwr_change	= exynos7_ufs_post_pwr_change,
+ };
+ 
++/*
++ * Exynos8890: the host and PHY are the Exynos7's, but the UFS Protector
++ * (FMP/SMU, the "ufsp" registers) belongs to the secure world: writing it
++ * from Linux, as exynos_ufs_config_smu() does, raises an SError. Samsung's
++ * universal8890 kernel asks EL3 instead, with the SIP calls shared with the
++ * 7420: FMP descriptors off, then the SMU initialised with protection off.
++ */
++#define EXYNOS8890_SMC_CMD_FMP		0xc2001810
++#define EXYNOS8890_SMC_CMD_SMU		0xc2001820
++#define EXYNOS8890_FMP_SECURITY		0x8
++#define EXYNOS8890_FMP_DESC_OFF		0x0
++#define EXYNOS8890_FMP_SMU_INIT		0x0
++#define EXYNOS8890_FMP_SMU_OFF		0x0
++#define EXYNOS8890_UFS_FMP_BASE		0x155a2000
++
++static int exynos8890_ufs_drv_init(struct exynos_ufs *ufs)
++{
++	struct arm_smccc_res res;
++
++	arm_smccc_smc(EXYNOS8890_SMC_CMD_FMP, EXYNOS8890_FMP_SECURITY,
++		      EXYNOS8890_UFS_FMP_BASE, EXYNOS8890_FMP_DESC_OFF,
++		      0, 0, 0, 0, &res);
++	if (res.a0)
++		dev_warn(ufs->hba->dev, "FMP security SMC failed: %ld\n", res.a0);
++
++	arm_smccc_smc(EXYNOS8890_SMC_CMD_SMU, EXYNOS8890_FMP_SMU_INIT,
++		      EXYNOS8890_FMP_SMU_OFF, 0, 0, 0, 0, 0, &res);
++	if (res.a0)
++		dev_warn(ufs->hba->dev, "SMU init SMC failed: %ld\n", res.a0);
++
++	return 0;
++}
++
++static const struct exynos_ufs_drv_data exynos8890_ufs_drvs = {
++	.uic_attr		= &exynos7_uic_attr,
++	.quirks			= UFSHCD_QUIRK_PRDT_BYTE_GRAN |
++				  UFSHCI_QUIRK_BROKEN_REQ_LIST_CLR |
++				  UFSHCI_QUIRK_BROKEN_HCE |
++				  UFSHCI_QUIRK_SKIP_RESET_INTR_AGGR |
++				  UFSHCD_QUIRK_BROKEN_OCS_FATAL_ERROR |
++				  UFSHCI_QUIRK_SKIP_MANUAL_WB_FLUSH_CTRL |
++				  UFSHCD_QUIRK_SKIP_DEF_UNIPRO_TIMEOUT_SETTING,
++	.opts			= EXYNOS_UFS_OPT_HAS_APB_CLK_CTRL |
++				  EXYNOS_UFS_OPT_BROKEN_AUTO_CLK_CTRL |
++				  EXYNOS_UFS_OPT_BROKEN_RX_SEL_IDX |
++				  EXYNOS_UFS_OPT_SKIP_CONNECTION_ESTAB |
++				  EXYNOS_UFS_OPT_USE_SW_HIBERN8_TIMER |
++				  EXYNOS_UFS_OPT_UFSPR_SECURE,
++	.drv_init		= exynos8890_ufs_drv_init,
++	.pre_link		= exynos7_ufs_pre_link,
++	.post_link		= exynos7_ufs_post_link,
++	.pre_pwr_change		= exynos7_ufs_pre_pwr_change,
++	.post_pwr_change	= exynos7_ufs_post_pwr_change,
++};
++
+ static struct exynos_ufs_uic_attr gs101_uic_attr = {
+ 	.tx_trailingclks		= 0xff,
+ 	.pa_dbg_opt_suite1_val		= 0x90913C1C,
+@@ -2314,6 +2369,8 @@ static const struct of_device_id exynos_ufs_of_match[] = {
+ 	  .data	      = &gs101_ufs_drvs },
+ 	{ .compatible = "samsung,exynos7-ufs",
+ 	  .data	      = &exynos_ufs_drvs },
++	{ .compatible = "samsung,exynos8890-ufs",
++	  .data	      = &exynos8890_ufs_drvs },
+ 	{ .compatible = "samsung,exynosautov9-ufs",
+ 	  .data	      = &exynosauto_ufs_drvs },
+ 	{ .compatible = "samsung,exynosautov9-ufs-vh",
+-- 
+2.56.1
+

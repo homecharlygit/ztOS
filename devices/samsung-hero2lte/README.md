@@ -25,10 +25,10 @@ None of it is in a public git tree, so the patches come from
 patchwork.kernel.org (series 1002186, 1002209, 1012973, 1002211, 1002166), with
 the binding documents left out where they no longer applied, and the driver
 hunks rebased by hand onto 7.3 (`clk-pll`, `sec-common`, `sec-i2c`,
-`clk-s2mps11`, `rtc-s5m`, `s2mps11`). Authorship is kept: 13 of the 17 patches
+`clk-s2mps11`, `rtc-s5m`, `s2mps11`). Authorship is kept: 13 of the 19 patches
 are Ivaylo's.
 
-ztOS adds four:
+ztOS adds six:
 
 - `0014`: mainline's `sec-common` now passes the RTC alarm IRQ as a resource;
   the S2MPS16 cell is given it like the S2MPS13-15.
@@ -38,6 +38,12 @@ ztOS adds four:
   USB (`vdd10`/`vdd33` = ldo4/ldo6) deferred forever (seen on the first boot).
 - `0017`: enables `hsi2c_1`, the MAX77854's bus: the USB data lines go
   through its MUIC, which S-Boot leaves open, and the initramfs closes it.
+- `0018`: the 8890's UFS host and PHY. Samsung's 8890 kernel programs them
+  with exactly the Exynos7 (7420) values, so they use the Exynos7 drivers;
+  the PHY isolation register (PMU 0x724) comes from `samsung,pmu-syscon`.
+- `0019`: the 8890's UFS Protector belongs to the secure world (writing it
+  from Linux raised an SError on the first try): an 8890 variant of the
+  Exynos7 data skips those writes and makes Samsung's two SIP calls instead.
 - `0015`: `exynos8890-hero2lte.dts`. Samsung's own universal8890 kernel builds
   the S7 and S7 edge from the same `exynos8890-herolte_common.dtsi`; their board
   files only differ in touch-ID pins, camera clock drive strengths and the
@@ -57,7 +63,7 @@ control, the big cores.
 
 | File | What it does |
 |---|---|
-| `kernel/patches/` | the 17 patches above, on mainline `a804c5742bff` (7.3, the start of the 7.4 merge window; the same base as dream2lte) |
+| `kernel/patches/` | the 19 patches above, on mainline `a804c5742bff` (7.3, the start of the 7.4 merge window; the same base as dream2lte) |
 | `kernel/hero2lte.fragment` | the board config: only Exynos, simpledrm, pstore, reboot modes, S2MPS16 + MAX77838, SD card, USB gadget; hangs and oopses reboot |
 | `kernel/ztos.fragment` | the GSI's kernel contract, as for the S8+, with module version `-ztos-hero2lte` |
 | `kernel/init` | the initramfs: root from `ztos.root=`, USERDATA (once UFS works) or an ext4 labelled `ztos-root` (an SD card partition). Without one it stays up: logs on the screen, and a USB NCM link with a shell on 172.16.42.1 (the same IDs and addresses as `zboot-usb-gadget`), after pointing the MAX77854 MUIC's switch at the AP (S-Boot leaves it open; no mainline driver), with a shell on port 23 (`nc`); the devices still waiting on probe deferral are printed on the screen, and any button reboots to TWRP |
