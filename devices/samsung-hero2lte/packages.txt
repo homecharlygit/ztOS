@@ -1,0 +1,3 @@
+# ztOS on the Galaxy S7 edge (hero2lte): the kernel is ztOS's own boot image
+# (devices/samsung-hero2lte/kernel/build-boot.sh), never a package. Nothing
+# else of its own yet: no Wi-Fi, Bluetooth or audio driver.

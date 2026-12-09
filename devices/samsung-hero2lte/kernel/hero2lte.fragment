@@ -164,3 +164,6 @@ CONFIG_CMA_SIZE_MBYTES=256
 
 # ---- not wired yet on the 8890: display driver,
 # GPU (Mali-T880 / panfrost), Wi-Fi, modem, audio, touch (S6SA552)
+
+# the touchscreen (Samsung S6SA552 on hsi2c_7, kernel patch 0021)
+CONFIG_TOUCHSCREEN_S6SA552=y

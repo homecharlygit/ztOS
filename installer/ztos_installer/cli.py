@@ -6,6 +6,7 @@
     ztos emulator                start the emulator with the ztOS installed there
     ztos build --target T        only build the system (for qemu: the disk too)
     ztos build --target dream2lte   the Galaxy S8+'s root image (flashed by hand: ztos guide)
+    ztos build --target hero2lte    the Galaxy S7 edge's root image (bring-up: devices/samsung-hero2lte)
     ztos build --target gsi      the generic system image alone, for ztConflo (--gsi)
     ztos build --target gsi --arch x86_64   the same for PCs
     ztos install --target fujitsu-tablet    ztOS next to the system on a Fujitsu ARROWS Tab
@@ -111,6 +112,9 @@ def cmd_install(args):
         # the S8+ is flashed by hand, from TWRP: the installer never writes a phone
         print(t.PHONE_GUIDE)
         sys.exit("ztos: build it with: ztos build --target dream2lte")
+    if getattr(args, "target", None) == "hero2lte":
+        sys.exit("ztos: the S7 edge is flashed from TWRP: build it with ztos build --target hero2lte,\n"
+                 "then see devices/samsung-hero2lte/README.md (Installing)")
     mode = getattr(args, "mode", None)
     if not mode and not args.yes:
         print(BANNER)
@@ -203,7 +207,7 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="command")
 
     def with_settings(p):
-        p.add_argument("--target", choices=["qemu", "dream2lte", "fujitsu-tablet", "gsi"])
+        p.add_argument("--target", choices=["qemu", "dream2lte", "hero2lte", "fujitsu-tablet", "gsi"])
         p.add_argument("--arch", choices=["aarch64", "x86_64"], help="the GSI's architecture (a device has its own)")
         p.add_argument("--user")
         p.add_argument("--password", help="(else asked; never stored)")

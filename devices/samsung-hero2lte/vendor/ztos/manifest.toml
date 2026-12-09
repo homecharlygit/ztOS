@@ -1,0 +1,61 @@
+# ztOSIAL manifest: Samsung Galaxy S7 edge (SM-G935F, hero2lte), Exynos 8890.
+# The GSI's ztos-iald serves each interface from the backend named here; see
+# design/ztOSIAL.md.
+#
+# The kernel is mainline 7.3 with Ivaylo Ivanov's Exynos 8890 series and
+# ztOS's patches (devices/samsung-hero2lte/kernel). It drives far less of
+# this phone than the S8+'s: S-Boot's framebuffer (simpledrm, no brightness),
+# the A53 cores, the PMIC, the keys, microSD, UFS and USB device mode.
+# Everything else is "none" until a driver exists.
+
+[device]
+codename = "samsung-hero2lte"
+name = "Samsung Galaxy S7 edge"
+soc = "Samsung Exynos 8890"
+gpu = "ARM Mali-T880 MP12 (no driver yet: software rendering)"
+form_factor = "phone"
+# 1440x2560 at 534 ppi
+scale = 2.5
+
+[gsi]
+min = "0.2.3"
+
+[ial.Power1]
+# No fuel gauge or charger driver yet (MAX77854): the generic backend finds
+# no battery and reports mains power.
+backend = "generic"
+
+[ial.Perf1]
+# Only the four Cortex-A53 cores (the Mongoose cores stay off upstream); no
+# CPU frequency scaling or GPU yet.
+backend = "generic"
+hotplug = false
+keep_online = [0]
+
+[ial.Display1]
+# simpledrm on S-Boot's framebuffer: no backlight control.
+backend = "generic"
+
+[ial.Sleep1]
+backend = "generic"
+
+[ial.Sensors1]
+backend = "none"
+
+[ial.Accel1]
+backend = "generic"
+
+[ial.Haptics1]
+backend = "none"
+
+[ial.Lights1]
+backend = "none"
+
+[ial.Modem1]
+backend = "none"
+
+[ial.CallAudio1]
+backend = "none"
+
+[ial.AudioDevice1]
+backend = "none"
