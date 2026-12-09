@@ -5,14 +5,15 @@
 # The kernel is mainline 7.3 with Ivaylo Ivanov's Exynos 8890 series and
 # ztOS's patches (devices/samsung-hero2lte/kernel). It drives far less of
 # this phone than the S8+'s: S-Boot's framebuffer (simpledrm, no brightness),
-# the A53 cores, the PMIC, the keys, microSD, UFS and USB device mode.
+# the GPU (panfrost), the touchscreen, the A53 cores, the PMIC, the keys,
+# microSD, UFS and USB device mode.
 # Everything else is "none" until a driver exists.
 
 [device]
 codename = "samsung-hero2lte"
 name = "Samsung Galaxy S7 edge"
 soc = "Samsung Exynos 8890"
-gpu = "ARM Mali-T880 MP12 (no driver yet: software rendering)"
+gpu = "ARM Mali-T880 MP12 (panfrost)"
 form_factor = "phone"
 # 1440x2560 at 534 ppi
 scale = 2.5

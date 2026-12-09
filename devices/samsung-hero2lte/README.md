@@ -1,14 +1,19 @@
 # ztOS device layer: Samsung Galaxy S7 edge (SM-G935F, hero2lte)
 
 **Status: boots ztOS on an SM-G935F** (board rev 9, S-Boot G935FXXS8ETCM,
-2026-12-09): the TWRP zip installs it into USERDATA, the kernel finds it there
-and starts systemd, and ztOS's own USB link comes up (ssh on 172.16.42.1).
-What the kernel drives: the 4 A53 cores, 4 GB of RAM, S-Boot's framebuffer
-through simpledrm, the Mali-T880 MP12 (panfrost: probes, 12 shader cores),
-the touchscreen (S6SA552, a new driver: probes, events not yet tested by
-hand), the S2MPS16 PMIC and RTC, the keys, the microSD slot, the internal UFS
-storage (Toshiba THGBF7G8K4LBATRA, 32 GB, HS-G3 rate B, one lane), and USB
-device mode once the initramfs has closed the MAX77854 MUIC's switch.
+2026-12-09): the TWRP zip installs it into USERDATA, the first boot grows the
+root to the whole partition (22 GB), greetd starts ztMETRO, and ztOS's USB
+link comes up (ssh on 172.16.42.1). ztMETRO draws on the Mali-T880 MP12
+through panfrost (OpenGL ES 3.1, Mesa 26.3), scanning out 1440x2560 on
+S-Boot's framebuffer (simpledrm): wlroots renders on the GPU's render node
+and copies to the display. It takes the touchscreen (S6SA552, a new driver)
+as its touch device.
+
+What the kernel drives: the 4 A53 cores, 4 GB of RAM, simpledrm, the GPU,
+the touchscreen, the S2MPS16 PMIC and RTC, the keys, the microSD slot, the
+internal UFS storage (Toshiba THGBF7G8K4LBATRA, 32 GB, HS-G3 rate B, one
+lane), and USB device mode once the initramfs has closed the MAX77854
+MUIC's switch.
 Keep TWRP in RECOVERY.
 
 Only the Exynos SM-G935F (and probably G935FD, untested). The US SM-G935U/V/T
