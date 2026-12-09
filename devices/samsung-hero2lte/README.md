@@ -1,13 +1,15 @@
 # ztOS device layer: Samsung Galaxy S7 edge (SM-G935F, hero2lte)
 
-**Status: bring-up. Boots to the initramfs on an SM-G935F** (board rev 9,
-S-Boot G935FXXS8ETCM, 2026-12-08): the 4 A53 cores, 4 GB of RAM, S-Boot's
-framebuffer through simpledrm, the S2MPS16 PMIC and RTC, the keys, the SD
-controller, the internal UFS storage (Toshiba THGBF7G8K4LBATRA, 32 GB, HS-G3
-rate B, one lane; all 18 GPT partitions), and USB device mode (NCM + ACM, a shell on 172.16.42.1 port 23)
-once the initramfs has closed the MAX77854 MUIC's switch. This branch has a kernel
-and a boot image builder only; there is no system layer, zip or installer yet.
-Keep TWRP in RECOVERY and a backup of BOOT and EFS before trying anything.
+**Status: boots ztOS on an SM-G935F** (board rev 9, S-Boot G935FXXS8ETCM,
+2026-12-09): the TWRP zip installs it into USERDATA, the kernel finds it there
+and starts systemd, and ztOS's own USB link comes up (ssh on 172.16.42.1).
+What the kernel drives: the 4 A53 cores, 4 GB of RAM, S-Boot's framebuffer
+through simpledrm, the Mali-T880 MP12 (panfrost: probes, 12 shader cores),
+the touchscreen (S6SA552, a new driver: probes, events not yet tested by
+hand), the S2MPS16 PMIC and RTC, the keys, the microSD slot, the internal UFS
+storage (Toshiba THGBF7G8K4LBATRA, 32 GB, HS-G3 rate B, one lane), and USB
+device mode once the initramfs has closed the MAX77854 MUIC's switch.
+Keep TWRP in RECOVERY.
 
 Only the Exynos SM-G935F (and probably G935FD, untested). The US SM-G935U/V/T
 are Snapdragon 820 phones and cannot use any of this.
@@ -26,10 +28,10 @@ None of it is in a public git tree, so the patches come from
 patchwork.kernel.org (series 1002186, 1002209, 1012973, 1002211, 1002166), with
 the binding documents left out where they no longer applied, and the driver
 hunks rebased by hand onto 7.3 (`clk-pll`, `sec-common`, `sec-i2c`,
-`clk-s2mps11`, `rtc-s5m`, `s2mps11`). Authorship is kept: 13 of the 20 patches
+`clk-s2mps11`, `rtc-s5m`, `s2mps11`). Authorship is kept: 13 of the 21 patches
 are Ivaylo's.
 
-ztOS adds seven:
+ztOS adds eight:
 
 - `0014`: mainline's `sec-common` now passes the RTC alarm IRQ as a resource;
   the S2MPS16 cell is given it like the S2MPS13-15.
@@ -48,6 +50,11 @@ ztOS adds seven:
 - `0020`: the 8890's UFS PHY: the Exynos7's driver with Samsung's 8890
   values (with the 7420's, the link came up but every power mode change
   failed) and the CDR lock status at 0x6e.
+- `0021`: a driver for the S6SA552 touchscreen, which Ivaylo's herolte tree
+  already describes (`samsung,s6sa552` on hsi2c_7). It is Samsung's `sec_ts`
+  protocol (not the S6SY761's, whose opcodes differ): power vdd then avdd,
+  wait for the boot-complete event, SENSE_ON, then one 8-byte event per
+  READ_ONE_EVENT on each interrupt. The controller runs its own firmware.
 - `0015`: `exynos8890-hero2lte.dts`. Samsung's own universal8890 kernel builds
   the S7 and S7 edge from the same `exynos8890-herolte_common.dtsi`; their board
   files only differ in touch-ID pins, camera clock drive strengths and the
@@ -59,18 +66,22 @@ What that gives, on paper: the 4 Cortex-A53 cores (the Mongoose cores are left
 off upstream: their TLB erratum), S-Boot's framebuffer through simpledrm, the
 keys, the PMICs, the microSD card, USB device mode, the watchdog, pstore.
 
-**Missing:** a display driver (no brightness or
-screen off), the GPU, touch, Wi-Fi, Bluetooth, audio, modem, sensors, charging
-control, the big cores.
+**Missing:** a display driver (DECON: no brightness or screen off; simpledrm
+only), Wi-Fi, Bluetooth, audio, modem, sensors, the battery and charger
+(MAX77854), CPU frequency scaling, the big (Mongoose) cores.
 
 ## What is in this folder
 
 | File | What it does |
 |---|---|
-| `kernel/patches/` | the 20 patches above, on mainline `a804c5742bff` (7.3, the start of the 7.4 merge window; the same base as dream2lte) |
+| `kernel/patches/` | the 21 patches above, on mainline `a804c5742bff` (7.3, the start of the 7.4 merge window; the same base as dream2lte) |
 | `kernel/hero2lte.fragment` | the board config: only Exynos, simpledrm, pstore, reboot modes, S2MPS16 + MAX77838, SD card, USB gadget; hangs and oopses reboot |
 | `kernel/ztos.fragment` | the GSI's kernel contract, as for the S8+, with module version `-ztos-hero2lte` |
-| `kernel/init` | the initramfs: root from `ztos.root=`, USERDATA (once UFS works) or an ext4 labelled `ztos-root` (an SD card partition). Without one it stays up: logs on the screen, and a USB NCM link with a shell on 172.16.42.1 (the same IDs and addresses as `zboot-usb-gadget`), after pointing the MAX77854 MUIC's switch at the AP (S-Boot leaves it open; no mainline driver), with a shell on port 23 (`nc`); the devices still waiting on probe deferral are printed on the screen, and any button reboots to TWRP |
+| `kernel/init` | the initramfs: closes the MAX77854 MUIC's USB switch, then finds the root: `ztos.root=`, USERDATA or an ext4 labelled `ztos-root` (an SD card partition). Without one it stays up: logs on the screen, and a USB NCM link with a shell on 172.16.42.1 (the same IDs and addresses as `zboot-usb-gadget`), after pointing the MAX77854 MUIC's switch at the AP (S-Boot leaves it open; no mainline driver), with a shell on port 23 (`nc`); the devices still waiting on probe deferral are printed on the screen, and any button reboots to TWRP |
+| `vendor/ztos/manifest.toml` | ztOSIAL: generic Power1, Perf1, Display1, Sleep1 (required by the GSI) and Accel1; `none` for the rest, which this kernel cannot drive yet |
+| `layer.sh` | run by the installer: manifest, overlay, the kernel's modules, ztOSCOR-U's list; enables `zboot-firstboot` and `zboot-usb-gadget` |
+| `overlay/etc/fstab` | root by label `ztos-root` |
+| `twrp/make-zip.sh`, `twrp/update-binary` | a TWRP zip of the built system and boot image: checks the phone is an SM-G935F, formats USERDATA, unpacks the root, writes BOOT and checks it |
 | `kernel/build-boot.sh` | applies the patches, merges the config, checks the GSI's kernel contract, builds Image, modules and DTB, and packs `out/ztos-hero2lte-boot.img` with dream2lte-mainline's boot shim retargeted at the 8890 |
 
 ## Building
@@ -78,6 +89,18 @@ control, the big cores.
 ```bash
 BUSYBOX=/path/to/busybox.static D2L_SRC=/path/to/dream2lte-mainline STOCK_BOOT=stock/hero2lte/BOOT.img devices/samsung-hero2lte/kernel/build-boot.sh --dev-recovery
 ```
+
+Then the system and the zip:
+
+```bash
+installer/ztos build --target hero2lte --ssh-key ~/.ssh/id_ed25519.pub
+BUSYBOX=/path/to/busybox.static devices/samsung-hero2lte/twrp/make-zip.sh
+# -> out/ztOS-hero2lte-<version>-<date>.zip
+```
+
+`--ssh-key` lets that key log in over USB: there is no screen keyboard
+before ztMETRO is up. The user is `ztos`, password `ztos` unless
+`--user`/`--password` say otherwise.
 
 - `STOCK_BOOT`: a BOOT backup from this phone (TWRP → Backup → Boot, or
   `dd` of `/dev/block/by-name/BOOT` in TWRP's shell). S-Boot only boots an
@@ -103,18 +126,17 @@ the 8890:
 S-Boot on the 8890 hands its DTB at 0x8a000000 like the 8895's: the first
 boot reported the boot mode `none`, not `no-dtb`.
 
-## Bring-up plan
+## Installing
 
-1. Back up BOOT and EFS from TWRP and copy BOOT here as `stock/hero2lte/BOOT.img`.
-2. Build with `--dev-recovery` and write it to BOOT from TWRP (Samsung has no
-   `fastboot boot`); restoring the BOOT backup undoes it.
-3. Look for: kernel logs on the screen; `ztos-initramfs:` lines; the USB link
-   (`ip a` on the PC shows an NCM interface, `nc 172.16.42.1 23`).
-4. If the screen stays black, the next boot of TWRP has the last kernel log in
-   `/sys/fs/pstore` (ramoops at 0x92000000).
-5. UFS works (patches 0018-0020). With it the initramfs finds USERDATA, and
-   mounts it read-only (no journal replay), but only switches to it if it
-   holds ztOS; Android's userdata is left alone. Next: a ztOS root.
+TWRP: Install, the zip (or `adb push` it to `/tmp` and
+`adb shell twrp install /tmp/<zip>`), then Reboot, System. This **erases
+internal storage** (USERDATA). EFS, RECOVERY and the rest are left alone.
+Then `ssh ztos@172.16.42.1` over USB. To go back to Android, restore BOOT
+from `stock/hero2lte/BOOT.img` and format Data in TWRP.
+
+If ztOS does not come up, the kernel was built with `--dev-recovery`: a panic
+lands in TWRP, and the next boot of the ztOS kernel shows the crash's last
+lines on the screen for 20 s (ramoops at 0x92000000).
 
 ## Credits
 

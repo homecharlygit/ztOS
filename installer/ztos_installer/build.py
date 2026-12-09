@@ -54,6 +54,7 @@ class Settings:
     size_gb: int = 10               # the root filesystem
     fresh: bool = False             # start from the tarball again
     arch: str = ""                  # the GSI's: aarch64 (default) or x86_64; a device's is its own
+    ssh_key: str = ""               # a public key (its text) allowed to ssh in as the user
 
     @property
     def machine(self) -> str:
@@ -392,6 +393,15 @@ ZTOS_GID=$(ch id -g "$USERNAME")
 ZTOS_HOME=$(ch getent passwd "$USERNAME" | cut -d: -f6)
 USERCONF
 ch /usr/local/sbin/ztos-user-dropins > /dev/null
+# --ssh-key: a public key that may log in as the user (a phone being brought
+# up has no screen keyboard to type a password with)
+if [ -n "$SSHKEY" ]; then
+	home=$(ch getent passwd "$USERNAME" | cut -d: -f6)
+	install -d -m700 "$R$home/.ssh"
+	printf '%s\n' "$SSHKEY" > "$R$home/.ssh/authorized_keys"
+	chmod 600 "$R$home/.ssh/authorized_keys"
+	ch chown -R "$USERNAME:" "$home/.ssh"
+fi
 fi
 
 step "time, language and name"
@@ -480,7 +490,7 @@ def run_stage(s: Settings, log: Path) -> None:
         "ROOTFS": str(s.dir / "root"), "SRC": str(ROOT), "STAGEDIR": str(stage_dir),
         "TARGET": s.target, "ARCH": s.machine, "TARBALL": str(s.tarball),
         "OUTPUT": "tar" if s.target in TAR_TARGETS else "ext4", "PACKAGES": " ".join(packages(s.target)), "USERNAME": s.user,
-        "PASSWORD": s.password, "HOSTNAME": s.hostname, "TIMEZONE": s.timezone, "FRESH": "1" if s.fresh else "0",
+        "PASSWORD": s.password, "SSHKEY": s.ssh_key, "HOSTNAME": s.hostname, "TIMEZONE": s.timezone, "FRESH": "1" if s.fresh else "0",
         "ROOTIMG": str(s.dir / "root.img"), "SIZE": str(s.size_gb), "MKE2FS": mke2fs,
         "LABEL": "ztos-root",
         "PKGCACHE": str(PKGCACHE),

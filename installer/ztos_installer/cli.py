@@ -172,7 +172,8 @@ def cmd_install(args):
 def cmd_build(args):
     s = b.Settings(target=args.target, user=args.user or "ztos", password=args.password or "ztos",
                    hostname=args.hostname or "ztos", timezone=args.timezone or "UTC", fresh=args.fresh,
-                   arch=args.arch or "")
+                   arch=args.arch or "",
+                   ssh_key=Path(args.ssh_key).expanduser().read_text().strip() if args.ssh_key else "")
     b.build(s)
 
 
@@ -214,6 +215,7 @@ def main(argv=None):
         p.add_argument("--hostname")
         p.add_argument("--timezone")
         p.add_argument("--fresh", action="store_true", help="start again from Arch Linux ARM (not the last build)")
+        p.add_argument("--ssh-key", metavar="FILE", help="a public key (e.g. ~/.ssh/id_ed25519.pub) that may ssh in as the user")
 
     p = sub.add_parser("install", help="the guided installer")
     with_settings(p)
