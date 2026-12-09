@@ -1,8 +1,10 @@
 # ztOS device layer: Samsung Galaxy S7 edge (SM-G935F, hero2lte)
 
 **Status: bring-up. Boots to the initramfs on an SM-G935F** (board rev 9,
-S-Boot G935FXXS8ETCM, 2026-12-08): the 4 A53 cores, S-Boot's framebuffer
-through simpledrm, the S2MPS16 PMIC and RTC, the keys. This branch has a kernel
+S-Boot G935FXXS8ETCM, 2026-12-08): the 4 A53 cores, 4 GB of RAM, S-Boot's
+framebuffer through simpledrm, the S2MPS16 PMIC and RTC, the keys, the SD
+controller, and USB device mode (NCM + ACM, a shell on 172.16.42.1 port 23)
+once the initramfs has closed the MAX77854 MUIC's switch. This branch has a kernel
 and a boot image builder only; there is no system layer, zip or installer yet.
 Keep TWRP in RECOVERY and a backup of BOOT and EFS before trying anything.
 
