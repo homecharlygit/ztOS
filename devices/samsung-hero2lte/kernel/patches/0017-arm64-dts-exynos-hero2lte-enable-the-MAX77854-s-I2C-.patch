@@ -1,0 +1,38 @@
+From e9a567a0ef7290fde811c63f9ad33993a942626f Mon Sep 17 00:00:00 2001
+From: homecharlygit <carlosjs12@proton.me>
+Date: Tue, 8 Dec 2026 18:41:24 -0600
+Subject: [PATCH] arm64: dts: exynos: hero2lte: enable the MAX77854's I2C bus
+
+The S7 edge's USB data lines go through the MUIC of the MAX77854
+(hsi2c_1, 0x66; MUIC at 0x25), and S-Boot leaves its switch open
+("ifconn_com_to_open", CONTROL1 = 0). There is no MAX77854 driver in
+mainline; enable the bus so userspace can close the switch.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ arch/arm64/boot/dts/exynos/exynos8890-hero2lte.dts | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/exynos/exynos8890-hero2lte.dts b/arch/arm64/boot/dts/exynos/exynos8890-hero2lte.dts
+index eeda2e2fe..e531898c6 100644
+--- a/arch/arm64/boot/dts/exynos/exynos8890-hero2lte.dts
++++ b/arch/arm64/boot/dts/exynos/exynos8890-hero2lte.dts
+@@ -25,6 +25,15 @@ chosen {
+ 	};
+ };
+ 
++/*
++ * The MAX77854 (PMIC, charger, MUIC) at 0x66, its MUIC at 0x25. Mainline has
++ * no driver for it: the bus is enabled so userspace can reach the MUIC, whose
++ * switch S-Boot leaves open and which routes D+/D- to the AP's USB.
++ */
++&hsi2c_1 {
++	status = "okay";
++};
++
+ &pmu_system_controller {
+ 	/* S-Boot reads the reboot reason from INFORM3, as on the 8895 */
+ 	reboot-mode {
+-- 
+2.56.1
+

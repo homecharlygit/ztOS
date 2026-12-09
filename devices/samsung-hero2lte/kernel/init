@@ -7,7 +7,7 @@
 #   2. the USERDATA partition (by GPT name), once the 8890's UFS is supported
 #   3. an ext4 filesystem labelled "ztos-root" (an SD card partition)
 # Without one, the phone stays in the initramfs: a shell on the screen
-# (tty1) and a telnet shell over USB (NCM, 172.16.42.1). Nothing reboots by
+# (tty1) and a shell over USB (NCM, nc 172.16.42.1 23). Nothing reboots by
 # itself, so the screen can be read.
 /bin/busybox --install -s /bin
 mount -t proc proc /proc
@@ -94,6 +94,28 @@ else
 fi
 
 # ---- bring-up shell -----------------------------------------------------------
+# The USB data lines go through the MAX77854's MUIC (hsi2c_1, 0x25), which
+# S-Boot leaves open and mainline has no driver for. Point it at the AP's USB
+# the way extcon-max77843 does for its sibling: CONTROL1 (0x0c) = 0x09
+# (COMN1SW and COMP2SW to USB), CONTROL2 (0x0d): LowPwr (bit 0) off, CPEn
+# (bit 2) on. Only if the ID register (0x00) reads 0xb5, S-Boot's "muic_id".
+muic_usb() {
+	bus=
+	for a in /sys/bus/i2c/devices/i2c-*; do
+		case $(readlink -f "$a") in *13650000.i2c*) bus=${a##*-} ;; esac
+	done
+	[ -n "$bus" ] || { log "MUIC: no i2c bus for 13650000"; return 1; }
+	id=$(i2c "$bus" 0x25 0x00 2>&1)
+	c1=$(i2c "$bus" 0x25 0x0c 2>&1)
+	c2=$(i2c "$bus" 0x25 0x0d 2>&1)
+	log "MUIC on i2c-$bus: id $id control1 $c1 control2 $c2"
+	[ "$id" = 0xb5 ] || { log "MUIC: not the MAX77854 (expected id 0xb5)"; return 1; }
+	i2c "$bus" 0x25 0x0d $(( (c2 & ~1) | 4 )) > /dev/null
+	i2c "$bus" 0x25 0x0c 0x09 > /dev/null
+	log "MUIC: now control1 $(i2c "$bus" 0x25 0x0c) control2 $(i2c "$bus" 0x25 0x0d)"
+}
+muic_usb || log "MUIC: left as S-Boot set it"
+
 # USB: NCM + ACM gadget, the same IDs and addresses as ztOS's zboot-usb-gadget
 usb_gadget() {
 	mount -t configfs none /sys/kernel/config 2>/dev/null
@@ -119,9 +141,10 @@ usb_gadget() {
 	[ -n "$udc" ] || { log "no USB device controller"; return 1; }
 	echo "$udc" > $G/UDC || return 1
 	sleep 1
-	ifconfig usb0 172.16.42.1 netmask 255.255.255.0 up &&
-		telnetd -l /bin/sh -b 172.16.42.1 &&
-		log "USB: telnet 172.16.42.1 (NCM), serial on ttyGS0"
+	ifconfig usb0 172.16.42.1 netmask 255.255.255.0 up || return 1
+	# busybox has no telnetd here: a raw shell on port 23 (nc 172.16.42.1 23)
+	setsid nc -lk -s 172.16.42.1 -p 23 -e /bin/sh > /dev/null 2>&1 &
+	log "USB: shell on 172.16.42.1 port 23 (NCM), serial on ttyGS0"
 	getty -n -l /bin/sh 115200 ttyGS0 > /dev/null 2>&1 &
 }
 usb_gadget || log "USB gadget failed"

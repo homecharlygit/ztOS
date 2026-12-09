@@ -82,6 +82,7 @@ T=$B/initramfs
 mkdir -p "$T"
 ${CROSS}gcc -Os -static -nostdlib -fno-stack-protector -o "$T/rbt" "$D2L/tools/rbt.c"
 ${CROSS}gcc -O2 -static -o "$T/devmem" "$D2L/tools/devmem.c"
+${CROSS}gcc -O2 -static -Wall -o "$T/i2c" "$D2L/tools/i2c.c"
 cat > "$T/list.txt" <<EOF
 dir /bin 755 0 0
 dir /dev 755 0 0
@@ -94,6 +95,7 @@ nod /dev/kmsg 644 0 0 c 1 11
 file /bin/busybox $(realpath "$BUSYBOX") 755 0 0
 file /bin/rbt $T/rbt 755 0 0
 file /bin/devmem $T/devmem 755 0 0
+file /bin/i2c $T/i2c 755 0 0
 file /init $LAYER/kernel/init 755 0 0
 EOF
 

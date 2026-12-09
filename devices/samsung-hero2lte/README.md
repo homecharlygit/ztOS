@@ -23,10 +23,10 @@ None of it is in a public git tree, so the patches come from
 patchwork.kernel.org (series 1002186, 1002209, 1012973, 1002211, 1002166), with
 the binding documents left out where they no longer applied, and the driver
 hunks rebased by hand onto 7.3 (`clk-pll`, `sec-common`, `sec-i2c`,
-`clk-s2mps11`, `rtc-s5m`, `s2mps11`). Authorship is kept: 13 of the 16 patches
+`clk-s2mps11`, `rtc-s5m`, `s2mps11`). Authorship is kept: 13 of the 17 patches
 are Ivaylo's.
 
-ztOS adds three:
+ztOS adds four:
 
 - `0014`: mainline's `sec-common` now passes the RTC alarm IRQ as a resource;
   the S2MPS16 cell is given it like the S2MPS13-15.
@@ -34,6 +34,8 @@ ztOS adds three:
   `.of_match`/`.regulators_node`; the v1 S2MPS16 descriptors set neither, so
   none of its regulators got its DT node, and the SD card (`vqmmc` = ldo2) and
   USB (`vdd10`/`vdd33` = ldo4/ldo6) deferred forever (seen on the first boot).
+- `0017`: enables `hsi2c_1`, the MAX77854's bus: the USB data lines go
+  through its MUIC, which S-Boot leaves open, and the initramfs closes it.
 - `0015`: `exynos8890-hero2lte.dts`. Samsung's own universal8890 kernel builds
   the S7 and S7 edge from the same `exynos8890-herolte_common.dtsi`; their board
   files only differ in touch-ID pins, camera clock drive strengths and the
@@ -53,10 +55,10 @@ control, the big cores.
 
 | File | What it does |
 |---|---|
-| `kernel/patches/` | the 16 patches above, on mainline `a804c5742bff` (7.3, the start of the 7.4 merge window; the same base as dream2lte) |
+| `kernel/patches/` | the 17 patches above, on mainline `a804c5742bff` (7.3, the start of the 7.4 merge window; the same base as dream2lte) |
 | `kernel/hero2lte.fragment` | the board config: only Exynos, simpledrm, pstore, reboot modes, S2MPS16 + MAX77838, SD card, USB gadget; hangs and oopses reboot |
 | `kernel/ztos.fragment` | the GSI's kernel contract, as for the S8+, with module version `-ztos-hero2lte` |
-| `kernel/init` | the initramfs: root from `ztos.root=`, USERDATA (once UFS works) or an ext4 labelled `ztos-root` (an SD card partition). Without one it stays up: logs on the screen, and a USB NCM link with telnet on 172.16.42.1 (the same IDs and addresses as `zboot-usb-gadget`); the devices still waiting on probe deferral are printed on the screen, and any button reboots to TWRP |
+| `kernel/init` | the initramfs: root from `ztos.root=`, USERDATA (once UFS works) or an ext4 labelled `ztos-root` (an SD card partition). Without one it stays up: logs on the screen, and a USB NCM link with a shell on 172.16.42.1 (the same IDs and addresses as `zboot-usb-gadget`), after pointing the MAX77854 MUIC's switch at the AP (S-Boot leaves it open; no mainline driver), with a shell on port 23 (`nc`); the devices still waiting on probe deferral are printed on the screen, and any button reboots to TWRP |
 | `kernel/build-boot.sh` | applies the patches, merges the config, checks the GSI's kernel contract, builds Image, modules and DTB, and packs `out/ztos-hero2lte-boot.img` with dream2lte-mainline's boot shim retargeted at the 8890 |
 
 ## Building
@@ -95,7 +97,7 @@ boot reported the boot mode `none`, not `no-dtb`.
 2. Build with `--dev-recovery` and write it to BOOT from TWRP (Samsung has no
    `fastboot boot`); restoring the BOOT backup undoes it.
 3. Look for: kernel logs on the screen; `ztos-initramfs:` lines; the USB link
-   (`ip a` on the PC shows an NCM interface, `telnet 172.16.42.1`).
+   (`ip a` on the PC shows an NCM interface, `nc 172.16.42.1 23`).
 4. If the screen stays black, the next boot of TWRP has the last kernel log in
    `/sys/fs/pstore` (ramoops at 0x92000000).
 5. Then: the root on a microSD card, and UFS (Exynos 8890 UFS host + PHY, the
