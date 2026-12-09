@@ -75,21 +75,25 @@ printf 'ZTOS_VERSION="%s"\nBUILD_DATE=%s\nKERNEL_VERSION="%s"\nZTOS_USER="%s"\nZ
 	"$VERSION" "$DATE" "${KVER:-?}" "${USERNAME:-ztos}" "${PASSWORD_HINT:-}" > "$Z/build-info"
 (cd "$Z" && sha256sum boot.img rootfs.tar.xz > sha256sums)
 
-# stored, not deflated: the root is xz already, and TWRP streams it
+# stored, not deflated: the root is xz already, and TWRP streams it. Never
+# ZIP64: the installer unpacks with busybox unzip, which cannot read it (it
+# takes ZIP64's placeholder sizes and runs on into the next file: "cannot
+# unpack the installer's files"). Info-ZIP's zip wrote ZIP64 headers for the
+# 1.6 GB root, so Python writes the zip, and the result is checked.
 rm -f "$OUT"
-if command -v zip > /dev/null; then
-	(cd "$STAGE" && zip -q -r -0 "$OUT" META-INF ztos)
-else	# no Info-ZIP: Python's zipfile writes the same stored zip
-	python3 -I - "$STAGE" "$OUT" <<'PY'
+python3 -I - "$STAGE" "$OUT" <<'PY'
 import os, sys, zipfile
 stage, out = sys.argv[1:]
-with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED) as z:
+with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED, allowZip64=False) as z:
     for top in ("META-INF", "ztos"):
         for d, _, files in sorted(os.walk(os.path.join(stage, top))):
             for f in sorted(files):
                 path = os.path.join(d, f)
                 z.write(path, os.path.relpath(path, stage))
+with zipfile.ZipFile(out) as z:
+    bad = [i.filename for i in z.infolist() if i.extract_version > 20 or i.compress_type]
+    if bad:
+        sys.exit("make-zip: not a plain stored zip (busybox unzip cannot read it): " + " ".join(bad))
 PY
-fi
 sha256sum "$OUT" | cut -d' ' -f1 > "$OUT.sha256"
 say "$OUT ($(( $(stat -c %s "$OUT") / 1024 / 1024 )) MiB)"
