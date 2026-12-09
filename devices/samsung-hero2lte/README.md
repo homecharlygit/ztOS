@@ -33,10 +33,10 @@ None of it is in a public git tree, so the patches come from
 patchwork.kernel.org (series 1002186, 1002209, 1012973, 1002211, 1002166), with
 the binding documents left out where they no longer applied, and the driver
 hunks rebased by hand onto 7.3 (`clk-pll`, `sec-common`, `sec-i2c`,
-`clk-s2mps11`, `rtc-s5m`, `s2mps11`). Authorship is kept: 13 of the 21 patches
+`clk-s2mps11`, `rtc-s5m`, `s2mps11`). Authorship is kept: 13 of the 22 patches
 are Ivaylo's.
 
-ztOS adds eight:
+ztOS adds nine:
 
 - `0014`: mainline's `sec-common` now passes the RTC alarm IRQ as a resource;
   the S2MPS16 cell is given it like the S2MPS13-15.
@@ -60,6 +60,11 @@ ztOS adds eight:
   protocol (not the S6SY761's, whose opcodes differ): power vdd then avdd,
   wait for the boot-complete event, SENSE_ON, then one 8-byte event per
   READ_ONE_EVENT on each interrupt. The controller runs its own firmware.
+- `0022`: `simpledrm` offers S-Boot's ARGB8888 framebuffer as XRGB8888, and
+  converted every frame through a line buffer: 30 ms per full frame on the
+  A53s. The copy now sets the alpha byte while writing straight into the
+  framebuffer, two pixels per store; ztMETRO's opening animation went from
+  45 to 28 ms a frame.
 - `0015`: `exynos8890-hero2lte.dts`. Samsung's own universal8890 kernel builds
   the S7 and S7 edge from the same `exynos8890-herolte_common.dtsi`; their board
   files only differ in touch-ID pins, camera clock drive strengths and the
