@@ -76,15 +76,19 @@ fi
 if [ -n "$root" ]; then
 	log "root: $root"
 	mkdir -p /newroot
-	if mount -t ext4 -o rw "$root" /newroot; then
-		if [ -e "/newroot$init" ] || [ -L "/newroot$init" ]; then
+	# read-only until it is known to be ztOS: USERDATA may still be
+	# Android's; noload: even a ro mount would replay a dirty journal
+	if mount -t ext4 -o ro,noload "$root" /newroot; then
+		if { [ -e "/newroot$init" ] || [ -L "/newroot$init" ]; } &&
+			[ -e /newroot/etc/os-release ] && grep -qi ztos /newroot/etc/os-release &&
+			umount /newroot && mount -t ext4 -o rw "$root" /newroot; then
 			log "switching to $root $init"
 			umount /dev/pts
 			mount --move /dev /newroot/dev
 			umount /sys /proc
 			exec switch_root /newroot "$init"
 		fi
-		log "$init not found on $root"
+		log "no ztOS on $root (no $init or ztOS os-release): left alone"
 		umount /newroot
 	else
 		log "cannot mount $root"

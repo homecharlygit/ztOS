@@ -120,6 +120,16 @@ CONFIG_MMC_DW_EXYNOS=y
 CONFIG_EFI_PARTITION=y
 CONFIG_EXT4_FS=y
 
+# ---- UFS (the internal storage): the 8890's host and PHY are the Exynos7's
+# (kernel patch 0018)
+CONFIG_SCSI=y
+CONFIG_BLK_DEV_SD=y
+CONFIG_SCSI_UFSHCD=y
+CONFIG_SCSI_UFSHCD_PLATFORM=y
+CONFIG_SCSI_UFS_EXYNOS=y
+# CONFIG_SCSI_UFS_CRYPTO is not set
+CONFIG_PHY_SAMSUNG_UFS=y
+
 # ---- USB device (dwc3 + the 8890 USBDRD PHY, patch 0002) ------------------------
 CONFIG_USB=y
 CONFIG_USB_GADGET=y
@@ -152,5 +162,5 @@ CONFIG_NET_SCH_FQ_CODEL=y
 CONFIG_NET_SCH_FQ=y
 CONFIG_CMA_SIZE_MBYTES=256
 
-# ---- not wired yet on the 8890: UFS (the internal storage), display driver,
+# ---- not wired yet on the 8890: display driver,
 # GPU (Mali-T880 / panfrost), Wi-Fi, modem, audio, touch (S6SA552)
