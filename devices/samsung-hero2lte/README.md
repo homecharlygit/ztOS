@@ -81,6 +81,17 @@ ztOS adds twelve:
   Without it ztMETRO drew about 70 frames a second against a 60 Hz panel,
   and a frame was skipped every few refreshes (choppy, though every frame
   was on time); now it draws one per refresh, about 17 ms apart.
+
+**The panel refreshes at 30 Hz.** S-Boot leaves DECON in command mode with a
+hardware trigger from the panel's TE line, but with VCLK on the 26 MHz
+oscillator: one transfer to the panel (S6E3HF4, DSC with two encoders) takes
+24 ms (DECON's line counter, `0x13960000 + 0x8c`), longer than a 60 Hz
+refresh, so only every other TE starts one (`FRAME_ID`, `+ 0x2a0`, counts 30
+a second). Samsung's kernel runs VCLK from DISP_PLL at 42 MHz, but switching
+to that alone (assigned-clocks on `cmu_disp0`) made DECON underrun and stop
+after 23 frames: the DSI link S-Boot set up can't drain it. 60 Hz needs the
+DSI link reprogrammed with it (897 Mbps per lane, as stock), that is, a real
+DECON/DSI driver like dream2lte-mainline's for the 8895.
 - `0015`: `exynos8890-hero2lte.dts`. Samsung's own universal8890 kernel builds
   the S7 and S7 edge from the same `exynos8890-herolte_common.dtsi`; their board
   files only differ in touch-ID pins, camera clock drive strengths and the
