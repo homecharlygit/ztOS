@@ -33,13 +33,13 @@ None of it is in a public git tree, so the patches come from
 patchwork.kernel.org (series 1002186, 1002209, 1012973, 1002211, 1002166), with
 the binding documents left out where they no longer applied, and the driver
 hunks rebased by hand onto 7.3 (`clk-pll`, `sec-common`, `sec-i2c`,
-`clk-s2mps11`, `rtc-s5m`, `s2mps11`). Authorship is kept: 13 of the 26 patches
+`clk-s2mps11`, `rtc-s5m`, `s2mps11`). Authorship is kept: 13 of the 27 patches
 are Ivaylo's.
 
 The whole tree, with authorship, is published as
 [samsung-hero2lte-mainline](https://github.com/homecharlygit/samsung-hero2lte-mainline).
 
-ztOS adds thirteen:
+ztOS adds fourteen:
 
 - `0014`: mainline's `sec-common` now passes the RTC alarm IRQ as a resource;
   the S2MPS16 cell is given it like the S2MPS13-15.
@@ -103,6 +103,12 @@ ztOS adds thirteen:
   behind: the screen blanks once, briefly. Two of five test boots needed it;
   all five ended at 60 Hz. DCS reads don't work yet (the panel answers the
   first one with a protocol-violation error report).
+- `0027`: the switch waits until boot has settled (`samsung,switch-delay-ms`,
+  30 s), so the first half minute is at 30 Hz. The panel only ever tripped
+  16.6-17.7 s after boot, never at runtime and never while still at 30 Hz;
+  what trips it isn't known (not the splash, the deferred-probe timeout, the
+  USB link, CPU or GPU load, or zrnperfd). In 12 boots switching at 30-40 s it
+  never tripped; the watchdog stays as a safety net.
 - `0015`: `exynos8890-hero2lte.dts`. Samsung's own universal8890 kernel builds
   the S7 and S7 edge from the same `exynos8890-herolte_common.dtsi`; their board
   files only differ in touch-ID pins, camera clock drive strengths and the
