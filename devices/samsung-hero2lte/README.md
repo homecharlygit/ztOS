@@ -33,13 +33,13 @@ None of it is in a public git tree, so the patches come from
 patchwork.kernel.org (series 1002186, 1002209, 1012973, 1002211, 1002166), with
 the binding documents left out where they no longer applied, and the driver
 hunks rebased by hand onto 7.3 (`clk-pll`, `sec-common`, `sec-i2c`,
-`clk-s2mps11`, `rtc-s5m`, `s2mps11`). Authorship is kept: 13 of the 25 patches
+`clk-s2mps11`, `rtc-s5m`, `s2mps11`). Authorship is kept: 13 of the 26 patches
 are Ivaylo's.
 
 The whole tree, with authorship, is published as
 [samsung-hero2lte-mainline](https://github.com/homecharlygit/samsung-hero2lte-mainline).
 
-ztOS adds twelve:
+ztOS adds thirteen:
 
 - `0014`: mainline's `sec-common` now passes the RTC alarm IRQ as a resource;
   the S2MPS16 cell is given it like the S2MPS13-15.
@@ -82,26 +82,27 @@ ztOS adds twelve:
   and a frame was skipped every few refreshes (choppy, though every frame
   was on time); now it draws one per refresh, about 17 ms apart.
 
-**The panel refreshes at 30 Hz.** S-Boot leaves DECON_F in command mode,
-triggered by the panel's TE line (`gpb0-1`), with its video clock (VCLK) on
-the oscillator: one transfer to the panel (S6E3HF4, DSC with two encoders)
-takes 24 ms (DECON's line counter, `0x13960000 + 0x8c`), and the panel's TE
-runs at 30 Hz. The DSI link is already at stock's 897 Mbps per lane (PMS
-1/69/1). Samsung's kernel runs VCLK from DISP_PLL at 42 MHz, and switching to
-that between two transfers works: a transfer then takes 11.4 ms and TE goes to
-60 Hz. Switched in the middle of a transfer, DECON hangs.
+- `0026`: DECON at 60 Hz (`drivers/soc/samsung/exynos8890-decon-vclk.c`,
+  bound from the hero2lte DT, `CONFIG_EXYNOS8890_DECON_VCLK`). S-Boot leaves
+  DECON_F in command mode, started by the panel's TE (`gpb0-1`, 60 Hz), with
+  its video clock (VCLK) on the oscillator: one transfer to the panel
+  (S6E3HF4, DSC with two encoders) takes 24 ms (DECON's line counter,
+  `0x13960000 + 0x8c`), so every other TE is missed and the panel shows 30
+  frames a second, whatever ztMETRO draws. The driver runs VCLK from DISP_PLL
+  at 42 MHz, as Samsung's kernel does for this panel, switching between two
+  transfers (in the middle of one, DECON hangs): a transfer takes 11.4 ms and
+  the panel updates at 60 Hz. It also sets the display's and GPU's bus QoS to
+  Samsung's BTS values. The DSI link was already at stock's 897 Mbps per lane.
 
-It doesn't hold yet. On every boot without something polling DECON, the panel
-left 60 Hz about 17 s in (when the boot splash exits): three times its TE went
-back to 30 Hz, twice it stopped altogether (screen frozen until a reboot). The
-panel stays at 30 Hz even with DECON's trigger masked, so the panel itself
-changes mode. Raising the display's bus QoS (Samsung's BTS values for the
-DISP0 and G3D ports) didn't change that. Neither CPU load nor heavy GPU use
-reproduces it once booted (10 minutes at 60 Hz). Getting there needs the DSI
-command path: reading the panel's state and error flag (0x0A, 0xEE), and
-re-initializing it as Samsung's driver does on ESD. The clock driver, with the
-bus QoS and a debug frame-rate watch, is on the kernel branch
-`hero2lte-decon-wip`; the kernel here doesn't switch VCLK.
+  With the faster clock the panel sometimes leaves 60 Hz around when the shell
+  takes over (about 17 s into boot): its TE drops to 30 Hz, or stops and the
+  screen freezes. The cause isn't known. A sleep-in, sleep-out cycle over DSI
+  (`28 10 11 35 29`, written to DSIM's packet header at `0x13900000 + 0x3c`)
+  brings it back, and the panel keeps its settings through sleep, so the
+  driver counts DECON's frames every 500 ms and does that when the panel falls
+  behind: the screen blanks once, briefly. Two of five test boots needed it;
+  all five ended at 60 Hz. DCS reads don't work yet (the panel answers the
+  first one with a protocol-violation error report).
 - `0015`: `exynos8890-hero2lte.dts`. Samsung's own universal8890 kernel builds
   the S7 and S7 edge from the same `exynos8890-herolte_common.dtsi`; their board
   files only differ in touch-ID pins, camera clock drive strengths and the
