@@ -82,16 +82,26 @@ ztOS adds twelve:
   and a frame was skipped every few refreshes (choppy, though every frame
   was on time); now it draws one per refresh, about 17 ms apart.
 
-**The panel refreshes at 30 Hz.** S-Boot leaves DECON in command mode with a
-hardware trigger from the panel's TE line, but with VCLK on the 26 MHz
-oscillator: one transfer to the panel (S6E3HF4, DSC with two encoders) takes
-24 ms (DECON's line counter, `0x13960000 + 0x8c`), longer than a 60 Hz
-refresh, so only every other TE starts one (`FRAME_ID`, `+ 0x2a0`, counts 30
-a second). Samsung's kernel runs VCLK from DISP_PLL at 42 MHz, but switching
-to that alone (assigned-clocks on `cmu_disp0`) made DECON underrun and stop
-after 23 frames: the DSI link S-Boot set up can't drain it. 60 Hz needs the
-DSI link reprogrammed with it (897 Mbps per lane, as stock), that is, a real
-DECON/DSI driver like dream2lte-mainline's for the 8895.
+**The panel refreshes at 30 Hz.** S-Boot leaves DECON_F in command mode,
+triggered by the panel's TE line (`gpb0-1`), with its video clock (VCLK) on
+the oscillator: one transfer to the panel (S6E3HF4, DSC with two encoders)
+takes 24 ms (DECON's line counter, `0x13960000 + 0x8c`), and the panel's TE
+runs at 30 Hz. The DSI link is already at stock's 897 Mbps per lane (PMS
+1/69/1). Samsung's kernel runs VCLK from DISP_PLL at 42 MHz, and switching to
+that between two transfers works: a transfer then takes 11.4 ms and TE goes to
+60 Hz. Switched in the middle of a transfer, DECON hangs.
+
+It doesn't hold yet. On every boot without something polling DECON, the panel
+left 60 Hz about 17 s in (when the boot splash exits): three times its TE went
+back to 30 Hz, twice it stopped altogether (screen frozen until a reboot). The
+panel stays at 30 Hz even with DECON's trigger masked, so the panel itself
+changes mode. Raising the display's bus QoS (Samsung's BTS values for the
+DISP0 and G3D ports) didn't change that. Neither CPU load nor heavy GPU use
+reproduces it once booted (10 minutes at 60 Hz). Getting there needs the DSI
+command path: reading the panel's state and error flag (0x0A, 0xEE), and
+re-initializing it as Samsung's driver does on ESD. The clock driver, with the
+bus QoS and a debug frame-rate watch, is on the kernel branch
+`hero2lte-decon-wip`; the kernel here doesn't switch VCLK.
 - `0015`: `exynos8890-hero2lte.dts`. Samsung's own universal8890 kernel builds
   the S7 and S7 edge from the same `exynos8890-herolte_common.dtsi`; their board
   files only differ in touch-ID pins, camera clock drive strengths and the
