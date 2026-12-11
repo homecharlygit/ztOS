@@ -16,6 +16,19 @@ Phone details are for the Galaxy S9 (starlte) unless an entry says otherwise.
 
 ## Unreleased (dream2lte fork)
 
+### Added
+
+- WollyDev24's ztOS work up to 2026-12-11, merged from
+  [WollyDev24/ztOS](https://github.com/WollyDev24/ztOS) (by
+  [WollyDev24](https://github.com/WollyDev24)): ztRecovery on zrnSDK v2,
+  the ztCord Discord client, YouTube with offline downloads, ztConnect (KDE
+  Connect), screen mirroring in ztMETRO, Discord/YouTube/KDE Connect as
+  on-demand downloads in the Store, s2idle SoC sleep (`zrn-sleepd`) on the
+  S8/S8+, a long-press power menu, USB MTP, the Bixby key as an Action
+  Button, zram swap, Waydroid idle halt, in-place updates from the TWRP zip,
+  s6sy761 touchscreen noise and palm filtering, and 139 cross-ported phones
+  from ztConflo.
+
 ### Removed
 
 - The Galaxy S9 (starlte) port: `devices/samsung-starlte`, its hardware

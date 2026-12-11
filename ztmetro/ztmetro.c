@@ -103,6 +103,8 @@
 #include <wlr/types/wlr_subcompositor.h>
 #include <wlr/types/wlr_text_input_v3.h>
 #include <wlr/types/wlr_screencopy_v1.h>
+#include <wlr/types/wlr_virtual_keyboard_v1.h>
+#include <wlr/types/wlr_virtual_pointer_v1.h>
 #include <wlr/types/wlr_xdg_output_v1.h>
 #include <wlr/types/wlr_touch.h>
 #include <wlr/types/wlr_viewporter.h>
@@ -547,7 +549,7 @@ struct touch_point {
 	float page0;
 	float vx, vy;		/* how fast the finger is going, points per ms */
 	double lx, ly;
-	uint32_t t_last, down_ms;
+	uint32_t t_last, down_ms, tap_ms;
 	bool holding;		/* it has hold of the scrolling */
 	double rs_t[2], rs_c[2];	/* its last two positions along the scroll and when (ms): */
 	int rs_n;		/* touch_resample's, how many of them there are */
@@ -637,6 +639,7 @@ struct zt_server {
 	float shade_scale, shade_dim, recede;
 	bool recede_on;
 	bool frame_ident;	/* the frame is the identity (upright): nothing is multiplied in */
+	bool bars_hidden;	/* fullscreen app asked to hide status & nav bars */
 	float frame[16];	/* view points to output points */
 	/* the turn between two orientations (see "the turn") */
 	bool rotation_enabled;	/* config `rotation`: the sensor's orientation is followed at all */
@@ -976,6 +979,8 @@ struct zt_server {
 	char dialog_act1[64];
 	char dialog_btn2[64];
 	char dialog_act2[64];
+	char dialog_btn3[64];
+	char dialog_act3[64];
 	double dialog_btn_y, dialog_btn_h;
 	bool dialog_stacked;
 	struct zt_layer dialog_layer;
@@ -1196,6 +1201,9 @@ struct zt_server {
 	struct wlr_xdg_shell *xdg_shell;
 	struct wlr_xdg_decoration_manager_v1 *deco_mgr;
 	struct wlr_text_input_manager_v3 *text_input_mgr;
+	struct wlr_screencopy_manager_v1 *screencopy_mgr;
+	struct wlr_virtual_pointer_manager_v1 *virtual_pointer_mgr;
+	struct wlr_virtual_keyboard_manager_v1 *virtual_keyboard_mgr;
 	struct wl_list toplevels;
 	struct wl_list decorations;
 	struct wl_list text_inputs;
@@ -1210,6 +1218,16 @@ struct zt_server {
 	int hwkey_held;			/* the nav button whose own key is down; -1: none */
 	bool hwkey_long;		/* ... and held long enough to count as a long press */
 	struct wl_event_source *hwkey_timer;
+	bool power_held;
+	bool power_long;
+	struct wl_event_source *power_timer;
+	char action_btn[24];
+	char action_btn_cmd[256];
+	char action_btn_hold[24];
+	char action_btn_hold_cmd[256];
+	bool action_btn_held;
+	bool action_btn_long;
+	struct wl_event_source *action_btn_timer;
 
 	/* on-screen keyboard */
 	struct wlr_keyboard vkbd;
@@ -1257,8 +1275,9 @@ struct zt_server {
 
 	struct wl_event_source *clock_timer;
 
-	struct wl_listener new_output, new_input, new_xdg_toplevel, new_xdg_popup,
-		new_decoration, new_text_input, new_surface, request_set_selection;
+	struct wl_listener new_output, new_input, new_virtual_pointer, new_virtual_keyboard,
+		new_xdg_toplevel, new_xdg_popup, new_decoration, new_text_input, new_surface,
+		request_set_selection;
 
 	/* ---- Desktop Mode (desk/) ---- */
 	bool desk_avail;		/* config mode = tablet|desktop: the toggle exists */
@@ -1487,6 +1506,10 @@ static const struct {
 	{ "ztdevices", true },
 	{ "ztosial", true },
 	{ "ztfiles", true },
+	{ "ztgallery", true },
+	{ "ztyoutube", true },
+	{ "ztyoutube-login", true },
+	{ "ztconnect", true },
 	{ "ztpower", true },
 	{ "ztsound", true },
 	{ "ztcontacts", true },
@@ -1560,15 +1583,17 @@ static __attribute__((unused)) int view_ph(struct zt_server *server) {
 }
 /* where the bars are, in the view */
 static int inset_top(struct zt_server *server) {
-	return server->orient == 0 ? STATUS_H : 0;
+	return (server->orient == 0 && !server->bars_hidden) ? STATUS_H : 0;
 }
 static int inset_bottom(struct zt_server *server) {
-	return server->orient == 0 ? NAV_H : 0;
+	return (server->orient == 0 && !server->bars_hidden) ? NAV_H : 0;
 }
 static int inset_left(struct zt_server *server) {
+	if (server->bars_hidden) return 0;
 	return server->orient == 90 ? STATUS_H : server->orient == 270 ? NAV_H : 0;
 }
 static __attribute__((unused)) int inset_right(struct zt_server *server) {
+	if (server->bars_hidden) return 0;
 	return server->orient == 90 ? NAV_H : server->orient == 270 ? STATUS_H : 0;
 }
 /* the area between the bars, in the view: the apps' room */
@@ -4958,6 +4983,14 @@ static void load_config(struct zt_server *server) {
 		} else if (strcmp(key, "rotation_lock") == 0) {
 			/* the ROTATION LOCK quick action: upright whatever the sensor says */
 			server->rotation_lock = strcmp(value, "on") == 0 || strcmp(value, "1") == 0;
+		} else if (strcmp(key, "action_btn") == 0) {
+			snprintf(server->action_btn, sizeof(server->action_btn), "%s", value);
+		} else if (strcmp(key, "action_btn_cmd") == 0) {
+			snprintf(server->action_btn_cmd, sizeof(server->action_btn_cmd), "%s", value);
+		} else if (strcmp(key, "action_btn_hold") == 0) {
+			snprintf(server->action_btn_hold, sizeof(server->action_btn_hold), "%s", value);
+		} else if (strcmp(key, "action_btn_hold_cmd") == 0) {
+			snprintf(server->action_btn_hold_cmd, sizeof(server->action_btn_hold_cmd), "%s", value);
 		} else if (strcmp(key, "lock") == 0) {
 			server->lock_enabled = strcmp(value, "off") != 0;
 		} else if (strcmp(key, "wifi_suspend") == 0) {
@@ -9033,9 +9066,12 @@ static int net_tick(void *data) {
 	return 0;
 }
 
-/* Once a minute, on the minute: the only thing that wakes an idle shell. */
+/* Once a minute, on the minute, while the screen is on. */
 static int clock_tick(void *data) {
 	struct zt_server *server = data;
+	if (!server->screen_on) {
+		return 0;	/* started again when the screen comes on */
+	}
     tzset(); /* localtime_r does not refresh a changed /etc/localtime itself */
 	if (server->width > 0) {
 		modem_read(server);
@@ -15104,7 +15140,9 @@ static void draw_dialog(struct zt_server *server) {
     if (server->auth_active) btn_y += 90;
 
 	bool stack_buttons = false;
-	if (server->dialog_btn2[0]) {
+	if (server->dialog_btn3[0]) {
+		stack_buttons = true;
+	} else if (server->dialog_btn2[0]) {
 		double btn_gap = 12.0;
 		double half_w = (content_w - btn_gap) / 2.0;
 		double tw1 = text_width(server->dialog_btn1, FONT_REGULAR, 15.0);
@@ -15115,7 +15153,8 @@ static void draw_dialog(struct zt_server *server) {
 	}
 	server->dialog_stacked = stack_buttons;
 
-	double total_h = stack_buttons ? (btn_y + 2 * btn_h + 12.0 + 20.0) : (btn_y + btn_h + 20.0);
+	int n_btns = server->dialog_btn3[0] ? 3 : (server->dialog_btn2[0] ? 2 : 1);
+	double total_h = stack_buttons ? (btn_y + n_btns * btn_h + (n_btns - 1) * 12.0 + 20.0) : (btn_y + btn_h + 20.0);
 
 	server->dialog_h = total_h;
 	server->dialog_btn_y = btn_y;
@@ -15160,6 +15199,14 @@ static void draw_dialog(struct zt_server *server) {
 			cairo_set_source_rgb(cr, ink, ink, ink);
 			cairo_stroke(cr);
 			draw_text(cr, server->dialog_btn2, FONT_REGULAR, 15.0, pad, btn_y + btn_h + 12.0, content_w, btn_h, true);
+
+			if (server->dialog_btn3[0]) {
+				/* Button 3 */
+				cairo_rectangle(cr, pad, btn_y + 2 * (btn_h + 12.0), content_w, btn_h);
+				cairo_set_source_rgb(cr, ink, ink, ink);
+				cairo_stroke(cr);
+				draw_text(cr, server->dialog_btn3, FONT_REGULAR, 15.0, pad, btn_y + 2 * (btn_h + 12.0), content_w, btn_h, true);
+			}
 		} else {
 			double btn_gap = 12.0;
 			double btn_w = (content_w - btn_gap) / 2.0;
@@ -15225,7 +15272,11 @@ static void dialog_handle_action(struct zt_server *server, const char *act) {
         auth_finish(server); return;
     }
 	wlr_log(WLR_INFO, "dialog: executing action '%s'", act);
-	if (strcmp(act, "reboot_recovery") == 0) {
+	if (strcmp(act, "poweroff") == 0) {
+		run_detached("/bin/sh", "-c", "sudo -n systemctl poweroff 2>/dev/null || systemctl poweroff 2>/dev/null", NULL);
+	} else if (strcmp(act, "reboot_now") == 0) {
+		run_detached("/bin/sh", "-c", "sudo -n systemctl reboot 2>/dev/null || systemctl reboot 2>/dev/null", NULL);
+	} else if (strcmp(act, "reboot_recovery") == 0) {
 		pipe_tell("/run/ztoscoru.ctl", "reboot_recovery\n");
 		run_detached("reboot", "recovery", NULL, NULL);
 		run_detached("systemctl", "reboot", NULL, NULL);
@@ -15251,6 +15302,8 @@ static void dialog_show(struct zt_server *server, const char *title, const char 
 	snprintf(server->dialog_act1, sizeof(server->dialog_act1), "%s", act1 ? act1 : "dismiss");
 	snprintf(server->dialog_btn2, sizeof(server->dialog_btn2), "%s", btn2 ? btn2 : "");
 	snprintf(server->dialog_act2, sizeof(server->dialog_act2), "%s", act2 ? act2 : "");
+	server->dialog_btn3[0] = 0;
+	server->dialog_act3[0] = 0;
 
 	if (server->width == 0) return;
 
@@ -15260,6 +15313,30 @@ static void dialog_show(struct zt_server *server, const char *title, const char 
 	animate(server, &server->dialog_y, 0.0f, 260, 0, false);
 	hap(server, HAP_TAP, HG_SYSTEM);
 	damage(server);
+}
+
+static int power_held_fired(void *data) {
+	struct zt_server *server = data;
+	if (!server->power_held || server->power_long) return 0;
+	server->power_long = true;
+	if (!server->screen_on || server->auth_active) return 0;
+	snprintf(server->dialog_title, sizeof(server->dialog_title), "Power");
+	snprintf(server->dialog_text, sizeof(server->dialog_text), "Choose an action.");
+	snprintf(server->dialog_btn1, sizeof(server->dialog_btn1), "power off");
+	snprintf(server->dialog_act1, sizeof(server->dialog_act1), "poweroff");
+	snprintf(server->dialog_btn2, sizeof(server->dialog_btn2), "reboot");
+	snprintf(server->dialog_act2, sizeof(server->dialog_act2), "reboot_now");
+	snprintf(server->dialog_btn3, sizeof(server->dialog_btn3), "reboot to recovery");
+	snprintf(server->dialog_act3, sizeof(server->dialog_act3), "reboot_recovery");
+	if (server->width > 0) {
+		draw_dialog(server);
+		server->dialog_open = true;
+		server->dialog_y = (float)-server->dialog_h;
+		animate(server, &server->dialog_y, 0.0f, 260, 0, false);
+		hap(server, HAP_HEAVY, HG_SYSTEM);
+		damage(server);
+	}
+	return 0;
 }
 
 #include "auth/prompt.c"
@@ -15477,6 +15554,10 @@ static void screen_set(struct zt_server *server, bool on) {
 		}
 		server->idle_armed_ms = 0;
 		wl_event_source_timer_update(server->net_timer, 1000);
+		if (server->clock_timer) {
+			time_t now = time(NULL);
+			wl_event_source_timer_update(server->clock_timer, (60 - now % 60) * 1000 + 50);
+		}
 		draw_status(server);	/* the clock moved on while it slept */
 		shade_set_open(server, false);
 		lock(server);
@@ -16644,6 +16725,7 @@ static void touch_begin(struct zt_server *server, int32_t id, double px, double 
 	p->px0 = p->px = px;
 	p->py0 = p->py = py;
 	p->scroll0 = server->scroll;
+	p->tap_ms = time;
 	if (server->show_touches) {
 		damage(server);
 	}
@@ -16702,6 +16784,14 @@ static void touch_begin(struct zt_server *server, int32_t id, double px, double 
 								   dy <= server->dialog_btn_y + 2 * server->dialog_btn_h + 12.0) {
 							hap(server, HAP_TAP, HG_SYSTEM);
 							dialog_handle_action(server, server->dialog_act2);
+							dialog_close(server);
+							p->role = ROLE_NONE;
+							return;
+						} else if (server->dialog_btn3[0] &&
+								   dy >= server->dialog_btn_y + 2 * (server->dialog_btn_h + 12.0) &&
+								   dy <= server->dialog_btn_y + 2 * (server->dialog_btn_h + 12.0) + server->dialog_btn_h) {
+							hap(server, HAP_TAP, HG_SYSTEM);
+							dialog_handle_action(server, server->dialog_act3);
 							dialog_close(server);
 							p->role = ROLE_NONE;
 							return;
@@ -16974,6 +17064,11 @@ static void touch_begin(struct zt_server *server, int32_t id, double px, double 
             wl_event_source_timer_update(server->long_press_timer, LONG_PRESS_MS);
             return;
         }
+		double kx = x - area_x(server);
+		if (kx < 6.0 || kx > area_w(server) - 6.0) {
+			p->role = ROLE_NONE;
+			return;
+		}
 		p->role = ROLE_KEY;
 		p->index = key_at(server, x, y);
 		server->osk_pressed = p->index;
@@ -17537,6 +17632,10 @@ static void touch_end(struct zt_server *server, int32_t id, uint32_t time, bool 
 	if (!p) {
 		return;
 	}
+	uint32_t min_tap = p->role == ROLE_KEY ? 16 : 25;
+	if (!cancelled && !p->moved && (time - p->tap_ms) < min_tap) {
+		cancelled = true;
+	}
 	switch (p->role) {
 	case ROLE_DESK_DIV:
 		desk_touch_end(server, p, time);
@@ -17917,6 +18016,15 @@ static void touch_end(struct zt_server *server, int32_t id, uint32_t time, bool 
 		}
 		break;
 	case ROLE_CLIENT:
+		if (cancelled && server->shown && server->shown->mapped) {
+			struct wlr_surface *surface = server->shown->xdg_toplevel->base->surface;
+			struct wlr_seat_client *client = wlr_seat_client_for_wl_client(server->seat,
+				wl_resource_get_client(surface->resource));
+			if (client) {
+				wlr_seat_touch_notify_cancel(server->seat, client);
+				break;
+			}
+		}
 		wlr_seat_touch_notify_up(server->seat, time, id);
 		wlr_seat_touch_notify_frame(server->seat);
 		break;
@@ -18763,6 +18871,10 @@ static void tablet_destroy(struct wl_listener *listener, void *data) {
 static void pointer_destroy(struct wl_listener *listener, void *data) {
 	struct zt_pointer_device *device = wl_container_of(listener, device, destroy);
 	if (device->server->ptr_dev == device) {
+		if (device->server->pointer_down) {
+			device->server->pointer_down = false;
+			touch_end(device->server, POINTER_TOUCH_ID, now_ms(), true);
+		}
 		device->server->ptr_dev = NULL;
 		ptr_hide(device->server);	/* (that mouse unplugged) */
 	}
@@ -19327,9 +19439,16 @@ static void ctl_command(struct zt_server *server, char *line) {
 		server->wifi_suspend = true;
 	} else if (strncmp(line, "wifi_suspend off", 16) == 0) {
 		server->wifi_suspend = false;
+	} else if (strcmp(line, "bars off") == 0) {
+		server->bars_hidden = true;
+		damage(server);
+	} else if (strcmp(line, "bars on") == 0) {
+		server->bars_hidden = false;
+		damage(server);
 	} else if (strcmp(line, "orient auto") == 0) {
 		/* the test override off: the sensor's orientation counts again (with
 		 * the `rotation` switch on), and upright without it */
+		server->bars_hidden = false;
 		server->orient_forced = -1;
 		wlr_log(WLR_INFO, "orient: auto (rotation %s, lock %s, sensor %d)",
 			server->rotation_enabled ? "on" : "off", server->rotation_lock ? "on" : "off",
@@ -19475,6 +19594,49 @@ static void keyboard_handle_modifiers(struct wl_listener *listener, void *data) 
 
 /* The nav button a phone's own key stands for: Samsung's are, from the left,
  * recents (Hyperscan here), home (Start) and back. -1: not one of them. */
+static void run_action_button(struct zt_server *server, const char *act, const char *cmd) {
+	if (!act || !act[0] || strcmp(act, "none") == 0) return;
+	bool locked = server->locked || server->auth_active;
+	if (locked && strcmp(act, "flashlight") != 0 && strcmp(act, "camera") != 0 && strcmp(act, "lock") != 0) {
+		return;
+	}
+	wlr_log(WLR_INFO, "action_btn: %s", act);
+	if (strcmp(act, "panel") == 0) {
+		shade_set_open(server, !server->shade_open);
+	} else if (strcmp(act, "flashlight") == 0) {
+		FILE *f = fopen(TORCH_PATH, "w");
+		if (f) {
+			hap(server, HAP_TAP, HG_SYSTEM);
+			server->shade_torch = !server->shade_torch;
+			fprintf(f, "%d\n", server->shade_torch ? TORCH_LEVEL : 0);
+			fclose(f);
+			draw_shade(server);
+			damage(server);
+		}
+	} else if (strcmp(act, "camera") == 0) {
+		run_detached("ztcamera", NULL, NULL, NULL);
+	} else if (strcmp(act, "screenshot") == 0) {
+		run_detached("sh", "-c", "mkdir -p ~/Pictures && grim ~/Pictures/ztos-$(date +%Y%m%d-%H%M%S).png", NULL);
+	} else if (strcmp(act, "switcher") == 0) {
+		if (server->switcher) switcher_close(server);
+		else switcher_open(server);
+	} else if (strcmp(act, "lock") == 0) {
+		screen_set(server, false);
+	} else if (strcmp(act, "command") == 0 && cmd && cmd[0]) {
+		run_detached("sh", "-c", cmd, NULL);
+	}
+}
+
+static int action_btn_held_fired(void *data) {
+	struct zt_server *server = data;
+	if (server->action_btn_held && !server->action_btn_long) {
+		server->action_btn_long = true;
+		hap(server, HAP_TAP, HG_NAV);
+		run_action_button(server, server->action_btn_hold, server->action_btn_hold_cmd);
+	}
+	return 0;
+}
+
 static int hwkey_nav(uint32_t keycode) {
 	switch (keycode) {
 	case KEY_BACK:
@@ -19591,15 +19753,48 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
 		return;
 	}
 	if (event->keycode == KEY_POWER) {
-		/* the power key sleeps and wakes the screen, and goes no further */
+		/* Short press sleeps/wakes the screen; long press when awake opens the power menu. */
 		if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
-			/* blank at the ear: the screen goes off properly (the display
-			 * is already dark; screen_set does the rest) */
 			server->prox_blank = false;
 			server->prox_guard_until = 0;
-			screen_set(server, !server->screen_on);
-			if (server->screen_on) {
+			if (!server->screen_on) {
+				server->power_held = false;
+				server->power_long = false;
+				screen_set(server, true);
 				activity(server);
+			} else {
+				server->power_held = true;
+				server->power_long = false;
+				wl_event_source_timer_update(server->power_timer, 700);
+			}
+		} else if (event->state == WL_KEYBOARD_KEY_STATE_RELEASED && server->power_held) {
+			wl_event_source_timer_update(server->power_timer, 0);
+			server->power_held = false;
+			if (!server->power_long) {
+				if (server->dialog_open && strcmp(server->dialog_act1, "poweroff") == 0) {
+					dialog_close(server);
+				} else {
+					screen_set(server, false);
+				}
+			}
+		}
+		return;
+	}
+	if (event->keycode == KEY_CAMERA) {
+		if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+			if (!server->screen_on) {
+				screen_set(server, true);
+			}
+			activity(server);
+			hap(server, HAP_TAP, HG_NAV);
+			server->action_btn_held = true;
+			server->action_btn_long = false;
+			wl_event_source_timer_update(server->action_btn_timer, LONG_PRESS_MS);
+		} else if (server->action_btn_held) {
+			wl_event_source_timer_update(server->action_btn_timer, 0);
+			server->action_btn_held = false;
+			if (!server->action_btn_long) {
+				run_action_button(server, server->action_btn, server->action_btn_cmd);
 			}
 		}
 		return;
@@ -19680,7 +19875,9 @@ static void keyboard_handle_key(struct wl_listener *listener, void *data) {
     if (server->auth_active) {
         if (event->state == WL_KEYBOARD_KEY_STATE_PRESSED) {
             char text[64] = "";
-            xkb_state_key_get_utf8(keyboard->wlr_keyboard->xkb_state, event->keycode+8, text, sizeof(text));
+            if (keyboard->wlr_keyboard->xkb_state) {
+                xkb_state_key_get_utf8(keyboard->wlr_keyboard->xkb_state, event->keycode+8, text, sizeof(text));
+            }
             auth_input(server, event->keycode, text);
         }
         return;
@@ -19707,6 +19904,59 @@ static void set_default_keymap(struct wlr_keyboard *keyboard) {
 	xkb_context_unref(context);
 }
 
+static void add_pointer_device(struct zt_server *server, struct wlr_pointer *wlr_pointer,
+		struct wlr_input_device *device, const char *kind) {
+	struct zt_pointer_device *pointer = calloc(1, sizeof(*pointer));
+	pointer->server = server;
+	pointer->pointer = wlr_pointer;
+	pointer->motion.notify = pointer_motion;
+	wl_signal_add(&pointer->pointer->events.motion, &pointer->motion);
+	pointer->motion_absolute.notify = pointer_motion_absolute;
+	wl_signal_add(&pointer->pointer->events.motion_absolute, &pointer->motion_absolute);
+	pointer->button.notify = pointer_button;
+	wl_signal_add(&pointer->pointer->events.button, &pointer->button);
+	pointer->axis.notify = pointer_axis;	/* the wheel (desk/desk-mode.c) */
+	wl_signal_add(&pointer->pointer->events.axis, &pointer->axis);
+	pointer->frame.notify = pointer_frame;
+	wl_signal_add(&pointer->pointer->events.frame, &pointer->frame);
+	pointer->destroy.notify = pointer_destroy;
+	wl_signal_add(&device->events.destroy, &pointer->destroy);
+	wlr_log(WLR_INFO, "%s, used as a finger: %s", kind, device->name ? device->name : "(unnamed)");
+}
+
+static void add_keyboard_device(struct zt_server *server, struct wlr_keyboard *wlr_keyboard,
+		struct wlr_input_device *device, bool is_virtual) {
+	struct zt_keyboard *keyboard = calloc(1, sizeof(*keyboard));
+	keyboard->server = server;
+	keyboard->wlr_keyboard = wlr_keyboard;
+	if (!is_virtual || !wlr_keyboard->keymap) {
+		set_default_keymap(wlr_keyboard);
+	}
+	wlr_keyboard_set_repeat_info(wlr_keyboard, 25, 600);
+	keyboard->modifiers.notify = keyboard_handle_modifiers;
+	wl_signal_add(&wlr_keyboard->events.modifiers, &keyboard->modifiers);
+	keyboard->key.notify = keyboard_handle_key;
+	wl_signal_add(&wlr_keyboard->events.key, &keyboard->key);
+	keyboard->destroy.notify = keyboard_handle_destroy;
+	wl_signal_add(&device->events.destroy, &keyboard->destroy);
+	wl_list_insert(&server->keyboards, &keyboard->link);
+	wlr_log(WLR_INFO, "%s: %s", is_virtual ? "virtual keys" : "keys",
+		device->name ? device->name : "(unnamed)");
+}
+
+static void server_new_virtual_pointer(struct wl_listener *listener, void *data) {
+	struct zt_server *server = wl_container_of(listener, server, new_virtual_pointer);
+	struct wlr_virtual_pointer_v1_new_pointer_event *event = data;
+	add_pointer_device(server, &event->new_pointer->pointer,
+		&event->new_pointer->pointer.base, "virtual pointer");
+}
+
+static void server_new_virtual_keyboard(struct wl_listener *listener, void *data) {
+	struct zt_server *server = wl_container_of(listener, server, new_virtual_keyboard);
+	struct wlr_virtual_keyboard_v1 *vkb = data;
+	add_keyboard_device(server, &vkb->keyboard, &vkb->keyboard.base, true);
+}
+
 static void server_new_input(struct wl_listener *listener, void *data) {
 	struct zt_server *server = wl_container_of(listener, server, new_input);
 	struct wlr_input_device *device = data;
@@ -19728,22 +19978,7 @@ static void server_new_input(struct wl_listener *listener, void *data) {
 		wl_signal_add(&device->events.destroy, &touch->destroy);
 		wlr_log(WLR_INFO, "touch device: %s", device->name);
 	} else if (device->type == WLR_INPUT_DEVICE_POINTER) {
-		struct zt_pointer_device *pointer = calloc(1, sizeof(*pointer));
-		pointer->server = server;
-		pointer->pointer = wlr_pointer_from_input_device(device);
-		pointer->motion.notify = pointer_motion;
-		wl_signal_add(&pointer->pointer->events.motion, &pointer->motion);
-		pointer->motion_absolute.notify = pointer_motion_absolute;
-		wl_signal_add(&pointer->pointer->events.motion_absolute, &pointer->motion_absolute);
-		pointer->button.notify = pointer_button;
-		wl_signal_add(&pointer->pointer->events.button, &pointer->button);
-		pointer->axis.notify = pointer_axis;	/* the wheel (desk/desk-mode.c) */
-		wl_signal_add(&pointer->pointer->events.axis, &pointer->axis);
-		pointer->frame.notify = pointer_frame;
-		wl_signal_add(&pointer->pointer->events.frame, &pointer->frame);
-		pointer->destroy.notify = pointer_destroy;
-		wl_signal_add(&device->events.destroy, &pointer->destroy);
-		wlr_log(WLR_INFO, "pointer, used as a finger: %s", device->name);
+		add_pointer_device(server, wlr_pointer_from_input_device(device), device, "pointer");
 	} else if (device->type == WLR_INPUT_DEVICE_TABLET) {
 		struct zt_tablet_device *tablet = calloc(1, sizeof(*tablet));
 		tablet->server = server;
@@ -19756,20 +19991,7 @@ static void server_new_input(struct wl_listener *listener, void *data) {
 		wl_signal_add(&device->events.destroy, &tablet->destroy);
 		wlr_log(WLR_INFO, "pen, its tip used as a finger: %s", device->name);
 	} else if (device->type == WLR_INPUT_DEVICE_KEYBOARD) {
-		struct wlr_keyboard *wlr_keyboard = wlr_keyboard_from_input_device(device);
-		struct zt_keyboard *keyboard = calloc(1, sizeof(*keyboard));
-		keyboard->server = server;
-		keyboard->wlr_keyboard = wlr_keyboard;
-		set_default_keymap(wlr_keyboard);
-		wlr_keyboard_set_repeat_info(wlr_keyboard, 25, 600);
-		keyboard->modifiers.notify = keyboard_handle_modifiers;
-		wl_signal_add(&wlr_keyboard->events.modifiers, &keyboard->modifiers);
-		keyboard->key.notify = keyboard_handle_key;
-		wl_signal_add(&wlr_keyboard->events.key, &keyboard->key);
-		keyboard->destroy.notify = keyboard_handle_destroy;
-		wl_signal_add(&device->events.destroy, &keyboard->destroy);
-		wl_list_insert(&server->keyboards, &keyboard->link);
-		wlr_log(WLR_INFO, "keys: %s", device->name);
+		add_keyboard_device(server, wlr_keyboard_from_input_device(device), device, false);
 	}
 }
 
@@ -20208,6 +20430,8 @@ static void plane_find_surface(struct wlr_surface *surface, int sx, int sy, void
 	}
 }
 
+static bool mirror_active(void);
+
 /* The page goes on a display plane when nothing of the shell's is drawn over
  * it, the app is at rest in front, and every pixel the GPU would draw of it
  * is drawn unchanged (no dimming tint): then a scroll frame is a plane flip,
@@ -20219,6 +20443,8 @@ static bool plane_pick(struct zt_server *server, struct zt_toplevel *app, const 
 	const char *why = NULL;
 #define PLANE_NO(reason) do { why = reason; goto no; } while (0)
 	if (server->plane_off || getenv("ZTMETRO_NO_PLANE")) PLANE_NO("off");
+	if (mirror_active()) PLANE_NO("mirror active");
+	if (server->screencopy_mgr && !wl_list_empty(&server->screencopy_mgr->frames)) PLANE_NO("screencopy active");
 	if (g_panel_turn) PLANE_NO("the panel is turned");
 	/* (the plane cannot turn: a turned page is the GPU's) */
 	if (server->orient != 0 || !server->frame_ident) PLANE_NO("turned");
@@ -20726,18 +20952,8 @@ static void frost_prepare(struct zt_server *server, struct wlr_output *output, G
 		}
 		if (s->valid && s->sig == scan->sig[k]) {
 			frosted[k] = true;	/* nothing under it has changed */
-		} else if (s->valid && server->rot_phase == ROT_TURN &&
-				(frost_frame & 3u) != 2u * (uint32_t)k) {
-			/* Turning: each bar's blur once in four frames, and on the
-			 * frames between none at all. With one of the two blurred on
-			 * every frame of the turn, the frames that blurred were the
-			 * ones that missed their vblank (12 of 14 turn frames over
-			 * 20 ms in round 10, 2026-11-22: the blur's 1-2 ms of the GPU
-			 * on top of the turn's own 8-13). The turning picture under
-			 * a bar is blurred to nothing; three frames old does not show */
-			frosted[k] = true;
 		} else if (s->valid && (shell_in_motion(server) || server->rot_phase == ROT_TURN) &&
-				(s->made + 1 == frost_frame || (frost_frame & 1u) != (uint32_t)k)) {
+				(frost_frame & 3u) != 2u * (uint32_t)k) {
 			/* (and the two bars take turns: the status bar's blur on even
 			 * frames, the nav bar's on odd, never both in one frame while
 			 * moving. Both at once, a turn's frame took 12-16 ms and missed
@@ -21569,6 +21785,10 @@ static bool rot_front_turns(struct zt_server *server) {
  * because an upright-only app is in front or coming, so it turns at once
  * whatever else is moving. */
 static int rot_target_urgent(struct zt_server *server, bool *urgent) {
+	if (server->bars_hidden && !server->shown && !server->pending_command[0]) {
+		server->bars_hidden = false;
+		server->orient_forced = -1;
+	}
 	int want = 0;
 	*urgent = false;
 	if (server->orient_forced >= 0) {
@@ -22956,6 +23176,7 @@ static void nav_bar_draw(struct zt_server *server, float angle) {
 }
 
 #include "desk/desk-tiling-draw.c"
+#include "mirror.c"
 
 static void render_frame(struct zt_server *server) {
 	struct wlr_output *output = server->output->wlr_output;
@@ -23760,13 +23981,13 @@ static void render_frame(struct zt_server *server) {
 	boot_logo_draw(server, now);
 	bool retro_home = (retro_home_shown(server) && !lock_shown) ||
 		(retro_on(server) && server->locked);	/* it has its own status column, as its lock has */
-	if (!retro_home) {
+	if (!retro_home && !server->bars_hidden) {
 		if (server->status_clear) {
 			bar_back_mix(server, 0, scan.hit[0], frosted[0], diffuse, false);
 		}
 		status_bar_draw(server, bar_angle);	/* (its glyphs turned in place when turned) */
 	}
-	if (server->charging && server->plug_layer.tex && !retro_on(server)) {
+	if (server->charging && server->plug_layer.tex && !retro_on(server) && !server->bars_hidden) {
 		float a = server->battery_full ? 1.0f : server->st_plug;
 		if (a > 0.5f) {
 			plug_draw(server, bar_angle);
@@ -23870,7 +24091,7 @@ static void render_frame(struct zt_server *server) {
 	}
 	desk_alttab_draw(server);	/* desk: Alt+Tab's cover-flow, over the whole screen but the strip */
 	/* the nav bar stays on top: the panel comes down behind it */
-	if (!server->sensorhub_fail_screen && !(retro_on(server) && server->locked)) {
+	if (!server->sensorhub_fail_screen && !(retro_on(server) && server->locked) && !server->bars_hidden) {
 		if (server->nav_clear || (desk_on(server) && (g_at_open || g_at_t > 0.0005f))) {
 			/* (desk: the strip of apps stays over Alt+Tab, frosted, the
 			 * owner 2026-11-28; its frost what was under it before) */
@@ -24018,6 +24239,7 @@ static void render_frame(struct zt_server *server) {
 	}
 	view_end(server);
 	touches_draw(server);	/* the touch map, or show_touches' dots: over everything */
+	mirror_capture(server, fbo, OUT_W(output), OUT_H(output), now);
 	/* the colour temperature and the software brightness are not drawn here:
 	 * every quad is multiplied by them as it is drawn (frame_tint) */
 
@@ -24216,8 +24438,18 @@ static void output_frame(struct wl_listener *listener, void *data) {
 	/* nothing damaged and nothing moving: no frame, and no further wake-ups */
 	bool wanted = server->frame_wanted;
 	server->frame_wanted = false;
+	bool screencopy_now = false;
+	if (server->screencopy_mgr) {
+		struct wlr_screencopy_frame_v1 *sc;
+		wl_list_for_each(sc, &server->screencopy_mgr->frames, link) {
+			if (sc->output == output->wlr_output && sc->buffer && !sc->with_damage) {
+				screencopy_now = true;
+				break;
+			}
+		}
+	}
 	if (wanted || server->dirty || server->moving || app_live || drag_live || loading_active(server) ||
-			animating(server, NULL)) {
+			animating(server, NULL) || screencopy_now) {
 		render_frame(server);
 	}
 	if (app_live || drag_live) {
@@ -24762,6 +24994,8 @@ int main(int argc, char *argv[]) {
 	server.tree_fd = -1;
 	server.nav_pressed = -1;
 	server.hwkey_held = -1;
+	snprintf(server.action_btn, sizeof(server.action_btn), "panel");
+	snprintf(server.action_btn_hold, sizeof(server.action_btn_hold), "flashlight");
 	if (hardware_nav_keys()) {
 		nav_h = 0;	/* until the config says otherwise */
 		wlr_log(WLR_INFO, "nav: the phone has its own keys; no nav bar");
@@ -24852,7 +25086,7 @@ int main(int argc, char *argv[]) {
 		drmVersion *version = drm_fd >= 0 ? drmGetVersion(drm_fd) : NULL;
 		/* drivers known to wait on implicit fences before scanout; the S9's
 		 * DECON is not among them and keeps the glFinish */
-		server.implicit_sync = version && version->name && !strcmp(version->name, "msm") &&
+		server.implicit_sync = ((version && version->name && !strcmp(version->name, "msm")) || getenv("ZTMETRO_FLUSH")) &&
 			!getenv("ZTMETRO_FINISH");	/* to measure the GPU's time per frame */
 		wlr_log(WLR_INFO, "display driver %s: frames %s", version && version->name ? version->name : "?",
 			server.implicit_sync ? "flushed (implicit sync)" : "finished before they are shown");
@@ -24953,6 +25187,8 @@ int main(int argc, char *argv[]) {
 
 	server.long_press_timer = wl_event_loop_add_timer(server.loop, long_press_fired, &server);
 	server.hwkey_timer = wl_event_loop_add_timer(server.loop, hwkey_held_fired, &server);
+	server.power_timer = wl_event_loop_add_timer(server.loop, power_held_fired, &server);
+	server.action_btn_timer = wl_event_loop_add_timer(server.loop, action_btn_held_fired, &server);
 	server.press_timer = wl_event_loop_add_timer(server.loop, press_fired, &server);
 	server.key_repeat_timer = wl_event_loop_add_timer(server.loop, key_repeat_fired, &server);
 	server.repeat_index = -1;
@@ -24992,9 +25228,15 @@ int main(int argc, char *argv[]) {
 	server.deco_mgr = wlr_xdg_decoration_manager_v1_create(server.wl_display);
 	server.new_decoration.notify = server_new_decoration;
 	wl_signal_add(&server.deco_mgr->events.new_toplevel_decoration, &server.new_decoration);
-	/* screenshots (grim): how the shell's look is checked on the phone */
-	wlr_screencopy_manager_v1_create(server.wl_display);
+	/* screenshots (grim) and remote mirroring (wayvnc) */
+	server.screencopy_mgr = wlr_screencopy_manager_v1_create(server.wl_display);
 	wlr_xdg_output_manager_v1_create(server.wl_display, server.output_layout);
+	server.virtual_pointer_mgr = wlr_virtual_pointer_manager_v1_create(server.wl_display);
+	server.new_virtual_pointer.notify = server_new_virtual_pointer;
+	wl_signal_add(&server.virtual_pointer_mgr->events.new_virtual_pointer, &server.new_virtual_pointer);
+	server.virtual_keyboard_mgr = wlr_virtual_keyboard_manager_v1_create(server.wl_display);
+	server.new_virtual_keyboard.notify = server_new_virtual_keyboard;
+	wl_signal_add(&server.virtual_keyboard_mgr->events.new_virtual_keyboard, &server.new_virtual_keyboard);
 	server.text_input_mgr = wlr_text_input_manager_v3_create(server.wl_display);
 	server.new_text_input.notify = server_new_text_input;
 	wl_signal_add(&server.text_input_mgr->events.new_text_input, &server.new_text_input);
@@ -25036,6 +25278,7 @@ int main(int argc, char *argv[]) {
 
     setenv("SUDO_ASKPASS", "/usr/local/bin/ztos-askpass", 1);
 	ctl_init(&server);
+	mirror_init(&server);
     auth_init(&server);
     run_detached("ztos-polkit-agent", NULL, NULL, NULL);
 	run_detached("/usr/local/bin/ztos-sounds", NULL, NULL, NULL);

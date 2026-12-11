@@ -2448,6 +2448,7 @@ static void present_gpu(uint32_t ms) {
 static struct {
 	pthread_t thread;
 	bool busy;
+	volatile bool finished;
 	int page, previous, scale;
 	cairo_surface_t *surface;
 	double content_h;
@@ -2479,6 +2480,7 @@ static void *bg_draw(void *unused) {
 	}
 	bg.surface = surface;
 	bg.took = now_ms() - began;
+	bg.finished = true;
 	return NULL;
 }
 
@@ -2488,6 +2490,7 @@ static void bg_start(int target) {
 	bg.previous = zmc.page;
 	bg.scale = zmc.scale;
 	bg.surface = NULL;
+	bg.finished = false;
 	zmc.page = target;	/* as gpu_prepare_destination had it while drawing */
 	if (pthread_create(&bg.thread, NULL, bg_draw, NULL) == 0) {
 		bg.busy = true;
@@ -2517,6 +2520,7 @@ static bool bg_finish(void) {
 
 static void gpu_prepare_destination(int target) {
 	if (zmc.anim_prepared) {
+		if (bg.busy) bg_finish();
 		zmc.anim_prepared = false;
 		zmc.anim_target_pending = false;
 		back_page = -1;
@@ -2529,6 +2533,10 @@ static void gpu_prepare_destination(int target) {
 		bg_finish();
 		zmc.page = target;
 	} else {
+		if (bg.busy) {
+			previous = bg.previous;
+			bg_finish();
+		}
 		/* An unscrolled outgoing page can keep its texture without a snapshot
 		 * copy. Give the destination a separate image before drawing into it. */
 		if (zmc.anim_from_surface == zmc.cache) {
@@ -2580,16 +2588,19 @@ static void theme_check(void) {
 static bool resizing;	/* a new size is being taken (zmc_apply_resize) */
 
 static void present(void) {
+	static bool in_present;
 	if (!zmc.configured) return;
-	if (resizing) {
+	if (resizing || in_present) {
 		/* asked for by an app's callback while the new size is taken: the
 		 * frame comes once it is all taken, at the new size */
 		zmc.dirty = true;
 		return;
 	}
+	in_present = true;
 	theme_check();
 	if (zmc.frame) {
 		zmc.dirty = true;
+		in_present = false;
 		return;
 	}
 	/* frames that came late while something moved, and what was moving, into
@@ -2647,12 +2658,13 @@ static void present(void) {
 			zmc.app->arrived(zmc.page);
 		}
 	}
-	if (zmc.frame) return;	/* arrived() may have committed an updated page */
+	if (zmc.frame) { in_present = false; return; }	/* arrived() may have committed an updated page */
 	/* while pages move they are drawn at half the pixels each way */
 	int scale = zmc.anim_active || ((zmc.slide_active || zmc.swiping || zmc.spring) && zmc.piv_ready) ?
 		ANIM_SCALE : zmc.scale;
 	if (zmg_ready()) {
 		present_gpu(ms);
+		in_present = false;
 		return;
 	}
 	/* a page at rest or scrolling, with nothing pressed: the list's own surface */
@@ -2664,6 +2676,7 @@ static void present(void) {
 			if (!shown) {
 				zmc.dirty = true;	/* no buffer free yet: at the next frame */
 			}
+			in_present = false;
 			return;
 		}
 	}
@@ -2671,6 +2684,7 @@ static void present(void) {
 	struct zmc_buffer *buffer = buffer_get(zmc.width * scale, zmc.height * scale);
 	if (!buffer) {
 		zmc.dirty = true;
+		in_present = false;
 		return;
 	}
 	zmc.dirty = false;
@@ -2758,6 +2772,7 @@ static void present(void) {
 	wl_callback_add_listener(zmc.frame, &frame_listener, NULL);
 	wl_surface_commit(zmc.surface);
 	buffer->busy = true;
+	in_present = false;
 }
 
 /* The rows of the page just drawn into a snapshot, from what a tap would hit:
@@ -2848,6 +2863,9 @@ static void begin_animation(bool have_from, bool have_to, int target, double tap
 }
 
 static void begin_animation_(bool have_from, bool have_to, int target, double tapped, uint32_t requested_start) {
+	if (bg.busy) {
+		bg_finish();
+	}
 	zmc.anim_from = zmc.page;
 	zmc.anim_to = target;
 	zmc.anim_from_surface = zmc.anim_to_surface = NULL;
@@ -3858,6 +3876,7 @@ static bool zmc_apply_resize(void) {
 	 * it at the next frame, the page drawn at the new size); a destination not
 	 * drawn yet is not drawn at the old one */
 	if (zmc.anim_active) {
+		if (bg.busy) bg_finish();
 		zmc.anim_target_pending = false;
 		zmc.anim_prepared = false;
 		zmc.anim_cache_ready = false;
@@ -4097,6 +4116,22 @@ void zmc_gpu_dmabuf(void *image, const double c[4][3], double alpha) {
 
 void zmc_gpu_rect(double x, double y, double w, double h, double r, double g, double b) {
 	zmg_rect(x, y, w, h, (float)r, (float)g, (float)b);
+}
+
+void zmc_gpu_gl_restore(void) {
+	zmg_gl_restore();
+}
+
+void zmc_gpu_gl_tex(unsigned texture, const double c[4][3], double alpha) {
+	struct zmg_vertex q[4];
+	for (int i = 0; i < 4; i++) {
+		q[i] = (struct zmg_vertex){ (float)c[i][0], (float)c[i][1], (float)c[i][2] };
+	}
+	zmg_gl_tex_draw(texture, q, (float)alpha);
+}
+
+void zmc_gpu_clip(double x, double y, double w, double h) {
+	zmg_clip(x, y, w, h);
 }
 
 void zmc_present(void) {
@@ -5115,11 +5150,15 @@ int zmc_run(const struct zmc_app *app, int first_page) {
 		int map[MAX_SOURCES + 2], n = 0;
 		fds[n] = (struct pollfd){ wl_display_get_fd(zmc.display), POLLIN, 0 };
 		map[n++] = -1;
-		if (timer_fd >= 0 && timer_tick && !bg.busy) {
+		if (bg.busy && !zmc.anim_active && !zmc.anim_target_pending) {
+			bg_finish();
+		}
+		bool bg_drawing = bg.busy && !bg.finished;
+		if (timer_fd >= 0 && timer_tick && !bg_drawing) {
 			fds[n] = (struct pollfd){ timer_fd, POLLIN, 0 };
 			map[n++] = -2;
 		}
-		for (int i = 0; i < MAX_SOURCES && !bg.busy; i++) {
+		for (int i = 0; i < MAX_SOURCES && !bg_drawing; i++) {
 			if (sources[i].ready) {
 				fds[n] = (struct pollfd){ sources[i].fd, POLLIN, 0 };
 				map[n++] = i;

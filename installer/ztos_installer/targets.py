@@ -106,8 +106,9 @@ Everything on the phone's user data partition is ERASED. Never write EFS.
        installer/ztos build --target {target}
   3. Start TWRP (Volume Up + Bixby + Power), plug the phone in, and back up
      BOOT, RECOVERY and EFS to this computer.
-  4. Write build/ztos/{target}/root.img to USERDATA and
-     out/ztos-{target}-boot.img to BOOT, checking each with sha256sum.
+  4. Flash build/ztos/{target}/ztos-{target}.zip in TWRP (Install Zip or
+     `adb sideload build/ztos/{target}/ztos-{target}.zip`).
+     (Manual `dd` commands are still in devices/samsung-dream2lte/README.md.)
   5. Reboot to system. The first start copies the firmware and reboots once;
      then ssh to 172.16.42.1 over USB.
 

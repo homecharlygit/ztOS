@@ -7,16 +7,17 @@
 > **This is a fork of [Zerone Laboratories' ztOS](https://github.com/Zerone-Laboratories/ztOS)
 > that runs it on the Samsung Galaxy S8 (SM-G950F / `dreamlte`) and Galaxy S8+ (SM-G955F / `dream2lte`).**
 > The upstream Galaxy S9 (starlte) port is not in this tree: use upstream for the S9.
+> It follows [WollyDev24's ztOS](https://github.com/WollyDev24/ztOS), which maintains the Galaxy S8 (`dreamlte`) support.
 > The device layers are in [devices/samsung-dreamlte](devices/samsung-dreamlte/README.md),
 > [devices/samsung-dream2lte](devices/samsung-dream2lte/README.md), and [devices/samsung-dream](devices/samsung-dream/).
 > Credits:
 > - ztOS, ztMETRO, ztOSIAL, the GSI and the installer:
 >   [Zerone Laboratories](https://github.com/Zerone-Laboratories/ztOS)
-> - the S8/S8+'s mainline kernel, drivers, boot shim and hardware notes that the
+> - the S8/S8+ mainline kernel, drivers, boot shim and hardware notes that the
 >   port is built on: [proshiv85-byte/dream2lte-mainline](https://github.com/proshiv85-byte/dream2lte-mainline)
 > - the S8+ port (device layer, audio fix, vibration motor and LED driver):
 >   [homecharlygit](https://github.com/homecharlygit), with Claude (Anthropic)
-> - Galaxy S8 (`dreamlte`) bring-up, touchscreen/front camera/torch/Wi-Fi NVRAM fixes:
+> - Galaxy S8 (`dreamlte`) bring-up, front camera/torch/Wi-Fi fixes, TWRP `.zip` packaging, `ztgallery` & `ztyoutube`:
 >   [WollyDev24](https://github.com/WollyDev24)
 
 ztOS is a phone operating system: the **ztMETRO** shell (Windows Phone 8.1's
@@ -29,12 +30,14 @@ on the Galaxy S8+ (Exynos 8895), in QEMU, and on a Fujitsu ARROWS Tab.
 
 >Your warranty is now void. I am not responsible for bricked devices, dead SD cards, thermonuclear war, or you getting fired because the alarm app failed. Please do some research if you have any concerns about features included in this ROM before flashing it! YOU are choosing to make these modifications, and if you point the finger at me for messing up your device, I will laugh at you.
 
-**To install it on the S8 / S8+:** build the kernel (`devices/samsung-dreamlte/kernel/build-boot.sh --dev-recovery`
-or `devices/samsung-dream2lte/kernel/build-boot.sh --dev-recovery`) and the system (`installer/ztos build --target dreamlte`
-or `dream2lte`), then flash them from TWRP, by hand or as a zip made by `devices/samsung-dream2lte/twrp/make-zip.sh`,
-as [devices/samsung-dream2lte/README.md](devices/samsung-dream2lte/README.md)
-says (`installer/ztos guide` prints the short version). To try ztOS on a
-computer: `installer/ztos install --target qemu` (see [installer/README.md](installer/README.md)).
+**To install it on the S8 / S8+:** build the boot image (`devices/samsung-dreamlte/kernel/build-boot.sh --dev-recovery`
+or `devices/samsung-dream2lte/kernel/build-boot.sh --dev-recovery`)
+and the system (`installer/ztos build --target dreamlte` or `dream2lte`), which
+shrinks `root.img` to content size and packages `build/ztos/<target>/ztos-<target>.zip`
+for **Install Zip** or `adb sideload` in TWRP (manual steps: [devices/samsung-dream2lte/README.md](devices/samsung-dream2lte/README.md),
+short version: `installer/ztos guide`). Waydroid is optional and installed on demand
+via `sudo ztos-waydroid-install`. To try ztOS on a computer: `installer/ztos install --target qemu` (see [installer/README.md](installer/README.md)).
+For the S8+, `devices/samsung-dream2lte/twrp/make-zip.sh` also makes a TWRP zip from the boot image and `root.img`.
 
 **Jump to:** [Screenshots](#screenshots) · [Status: what works](#status) · [**Known quirks**](#known-quirks) (read before flashing) · [What is where](#what-is-where) · [The SDK](sdk/README.md) · [License](#license)
 
@@ -76,13 +79,14 @@ From the Galaxy S8+ (SM-G955F) running this fork, taken on the phone with
 | `ial/` | ztOSIAL: the hardware interfaces between the GSI and a phone ([ial/README.md](ial/README.md)) |
 | `devices/` | device layers: `samsung-dream` (shared Exynos 8895 base), `samsung-dreamlte` (S8), `samsung-dream2lte` (S8+), `fujitsu-arrows-tab` and `qemu-virt` |
 | `devices/samsung-dream/kernel/` | the S8/S8+ boot image: mainline with dream2lte-mainline's patches and ztOS's own (`patches/`), built by `build-boot.sh` |
-| `installer/` | `ztos`, the installer: builds ztOS, installs it in QEMU or on a PC, builds the S8+'s system |
+| `installer/` | `ztos`, the installer: builds ztOS, installs it in QEMU or on a PC, builds the S8/S8+ TWRP `.zip` |
 | `os/` | what makes the system ztOS: its packages, files (identity, session, updater, default tiles, fonts) and apps (Welcome, Updates) |
-| `ztmetro/` | the shell, its toolkit (ZrnMetroCore), the apps written with it (Settings, ZrnDevTest, Phone, Messaging, People) and the system daemons |
+| `ztmetro/` | the shell, its toolkit (ZrnMetroCore), the apps written with it (Settings, ZrnDevTest, Phone, Messaging, People, Gallery) and the system daemons |
+| `apps/` | standalone apps (Music preinstalled; Discord, YouTube, and KDE Connect downloadable on demand via App Store or `ztos-apps`) |
 | `sdk/` | the ztOS SDK: apps in Python and Qt ([sdk/README.md](sdk/README.md)) |
 | `android/`, `prebuilts/` | Android app support (Waydroid, ATL) and the ztOS Android runtime; the wallpapers and sounds |
 | `rootfs/` | every phone's system files (USB link, first boot, fallbacks) |
-| `scripts/` | helpers: `s8p-grab.sh` (screenshots), `ztmetro-push.sh`, `ztmetro-render.sh`, `pacman-proxy.py`, `split/` |
+| `scripts/` | helpers: `s8p-grab.sh` (screenshots), `s8p-mirror.sh` (screen mirroring & remote control via `wayvnc`), `ztmetro-push.sh`, `ztmetro-render.sh`, `pacman-proxy.py`, `split/` |
 | `stock/` | the phone's stock images and its EFS backups: never modified, never committed |
 | `build/`, `out/` | build inputs and outputs (not in the repository) |
 
@@ -163,8 +167,8 @@ notes say what. **Not started**: nothing yet.
 | Shell | ztMETRO: Start, tiles, app list, search, lock screen | Works | Windows Phone 8.1's look and motion |
 | Shell | App switcher, action centre, notifications | Works | |
 | Shell | Haptics | Works | |
-| Apps | Settings, ZrnDevTest, the app list | Works | The processor and graphics pages name the chips from the device manifest (ztOSIAL Device1.Soc, .Gpu) |
-| System | Installer (`installer/ztos`) | Partial | Builds the S8+'s system; flashing is by hand. QEMU builds, installs and boots |
+| Apps | Settings, ZrnDevTest, Gallery, the app list; on-demand Discord, YouTube, KDE Connect | Works | Native Metro apps; chip names come from the device manifest (`ztOSIAL Device1.Soc, .Gpu`); optional apps install via `ztstore` / `ztos-apps` |
+| System | Installer (`installer/ztos`) | Works | Builds shrunk `root.img` and TWRP-flashable `ztos-<target>.zip` for S8/S8+; QEMU builds, installs and boots |
 | SDK | ztOS SDK (apps in Python and Qt) | Works | |
 | Emulator | ztOS in QEMU | Partial | Boots and runs; slow, because the phone is fully emulated |
 

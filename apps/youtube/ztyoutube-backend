@@ -1,0 +1,797 @@
+#!/usr/bin/env python3
+"""Backend helper for ztYouTube (InnerTube feeds/search, OAuth TV code + cookies, yt-dlp playback)."""
+
+import concurrent.futures
+import hashlib
+import http.cookiejar
+import json
+import os
+import re
+import shutil
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+DATA_DIR = os.path.expanduser("~/.local/share/ztyoutube")
+CACHE_DIR = os.path.expanduser("~/.cache/ztyoutube")
+DOWNLOADS_DIR = os.path.join(DATA_DIR, "downloads")
+DOWNLOADS_INDEX = os.path.join(DOWNLOADS_DIR, "index.json")
+OAUTH_PATH = os.path.join(DATA_DIR, "oauth.json")
+DEVICE_PATH = os.path.join(DATA_DIR, "device.json")
+COOKIES_PATH = os.path.join(DATA_DIR, "cookies.txt")
+
+# YouTube TVHTML5 OAuth2 client credentials
+TV_CLIENT_ID = "861556708454-d6dlm3lh05idd8npek18k6be8ba3oc68.apps.googleusercontent.com"
+TV_CLIENT_SECRET = "SboVhoG9s0rNafixCSGGKXAT"
+TV_SCOPE = "http://gdata.youtube.com https://www.googleapis.com/auth/youtube"
+
+UA_WEB = "Mozilla/5.0 (X11; Linux aarch64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
+UA_TV = "Mozilla/5.0 (SMART-TV; Linux; Tizen 6.0) AppleWebKit/537.36 (KHTML, like Gecko) SamsungBrowser/4.0 Chrome/76.0.3809.146 TV Safari/537.36"
+
+
+def ensure_dirs():
+    os.makedirs(DATA_DIR, exist_ok=True)
+    os.makedirs(CACHE_DIR, exist_ok=True)
+    os.makedirs(DOWNLOADS_DIR, exist_ok=True)
+
+
+def valid_vid(vid):
+    return bool(vid and re.match(r"^[A-Za-z0-9_-]{11}$", vid))
+
+
+def format_size(nbytes):
+    if not nbytes or nbytes <= 0:
+        return ""
+    if nbytes >= 1024 * 1024 * 1024:
+        return f"{nbytes / (1024 * 1024 * 1024):.1f} GB"
+    if nbytes >= 1024 * 1024:
+        return f"{nbytes / (1024 * 1024):.1f} MB"
+    return f"{max(1, nbytes // 1024)} KB"
+
+
+def save_downloads_index(entries):
+    ensure_dirs()
+    tmp = DOWNLOADS_INDEX + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(entries, f, indent=2)
+    os.replace(tmp, DOWNLOADS_INDEX)
+
+
+def load_downloads_index():
+    if not os.path.exists(DOWNLOADS_INDEX):
+        return []
+    try:
+        with open(DOWNLOADS_INDEX, "r") as f:
+            raw = json.load(f)
+    except Exception:
+        return []
+    if not isinstance(raw, list):
+        return []
+    cleaned = []
+    pruned = False
+    for entry in raw:
+        if not isinstance(entry, dict):
+            pruned = True
+            continue
+        vid = entry.get("id", "")
+        fpath = entry.get("file", "")
+        if valid_vid(vid) and fpath and os.path.isfile(fpath) and os.path.getsize(fpath) > 0:
+            cleaned.append(entry)
+        else:
+            pruned = True
+    if pruned:
+        try:
+            save_downloads_index(cleaned)
+        except Exception:
+            pass
+    return cleaned
+
+
+def downloads_map():
+    return {e["id"]: e for e in load_downloads_index()}
+
+
+def cleanup_partials(vid):
+    if not os.path.isdir(DOWNLOADS_DIR):
+        return
+    prefix = f"{vid}."
+    for name in os.listdir(DOWNLOADS_DIR):
+        if name.startswith(prefix) and (name.endswith(".part") or name.endswith(".ytdl") or name.endswith(".tmp")):
+            try:
+                os.remove(os.path.join(DOWNLOADS_DIR, name))
+            except OSError:
+                pass
+
+
+def clean_tsv(s):
+    return (s or "").replace("\t", " ").replace("\n", " ").replace("\r", " ").strip()
+
+
+def http_json(url, data=None, headers=None, form=False):
+    hdrs = {"User-Agent": UA_WEB}
+    if headers:
+        hdrs.update(headers)
+    body = None
+    if data is not None:
+        if form:
+            body = urllib.parse.urlencode(data).encode("utf-8")
+            hdrs.setdefault("Content-Type", "application/x-www-form-urlencoded")
+        else:
+            body = json.dumps(data).encode("utf-8")
+            hdrs.setdefault("Content-Type", "application/json")
+    req = urllib.request.Request(url, data=body, headers=hdrs)
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            return resp.status, json.loads(resp.read().decode("utf-8", "replace"))
+    except urllib.error.HTTPError as e:
+        raw = e.read().decode("utf-8", "replace")
+        try:
+            return e.code, json.loads(raw)
+        except Exception:
+            return e.code, {"error": raw or str(e)}
+    except Exception as e:
+        return 0, {"error": str(e)}
+
+
+def load_oauth():
+    if not os.path.exists(OAUTH_PATH):
+        return None
+    try:
+        with open(OAUTH_PATH, "r") as f:
+            tok = json.load(f)
+    except Exception:
+        return None
+    if not tok.get("access_token"):
+        return None
+    if time.time() >= tok.get("expires_at", 0) - 60 and tok.get("refresh_token"):
+        code, res = http_json(
+            "https://www.youtube.com/o/oauth2/token",
+            data={
+                "client_id": TV_CLIENT_ID,
+                "client_secret": TV_CLIENT_SECRET,
+                "refresh_token": tok["refresh_token"],
+                "grant_type": "refresh_token",
+            },
+            form=True,
+        )
+        if code == 200 and res.get("access_token"):
+            tok["access_token"] = res["access_token"]
+            tok["expires_at"] = time.time() + int(res.get("expires_in", 3600))
+            with open(OAUTH_PATH, "w") as f:
+                json.dump(tok, f)
+    return tok
+
+
+def load_cookie_auth():
+    if not os.path.exists(COOKIES_PATH):
+        return None, None
+    try:
+        cj = http.cookiejar.MozillaCookieJar(COOKIES_PATH)
+        cj.load(ignore_discard=True, ignore_expires=True)
+    except Exception:
+        return None, None
+    sapisid = None
+    pairs = []
+    for c in cj:
+        if "youtube.com" in c.domain or "google.com" in c.domain:
+            pairs.append(f"{c.name}={c.value}")
+            if c.name in ("SAPISID", "__Secure-3PAPISID"):
+                sapisid = c.value
+    if not sapisid or not pairs:
+        return None, None
+    ts = str(int(time.time()))
+    origin = "https://www.youtube.com"
+    digest = hashlib.sha1(f"{ts} {sapisid} {origin}".encode("utf-8")).hexdigest()
+    auth = f"SAPISIDHASH {ts}_{digest}"
+    return "; ".join(pairs), auth
+
+
+def cmd_auth_status():
+    tok = load_oauth()
+    if tok:
+        print("oauth\tSigned in (TV Code)")
+        return
+    cookie_hdr, sapisid_auth = load_cookie_auth()
+    if cookie_hdr and sapisid_auth:
+        print("cookies\tSigned in (Browser)")
+        return
+    print("none\tNot signed in")
+
+
+def cmd_auth_code_start():
+    ensure_dirs()
+    code, res = http_json(
+        "https://www.youtube.com/o/oauth2/device/code",
+        data={"client_id": TV_CLIENT_ID, "scope": TV_SCOPE},
+        form=True,
+    )
+    if code != 200 or not res.get("user_code"):
+        msg = res.get("error_description") or res.get("error") or f"HTTP {code}"
+        print(f"ERROR\t{clean_tsv(msg)}")
+        return
+    res["created_at"] = time.time()
+    with open(DEVICE_PATH, "w") as f:
+        json.dump(res, f)
+    url = res.get("verification_url") or "https://www.google.com/device"
+    print(f"CODE\t{clean_tsv(res['user_code'])}\t{clean_tsv(url)}\t{int(res.get('expires_in', 1800))}")
+
+
+def cmd_auth_code_poll():
+    ensure_dirs()
+    if not os.path.exists(DEVICE_PATH):
+        print("ERROR\tNo active device code")
+        return
+    with open(DEVICE_PATH, "r") as f:
+        dev = json.load(f)
+    code, res = http_json(
+        "https://www.youtube.com/o/oauth2/token",
+        data={
+            "client_id": TV_CLIENT_ID,
+            "client_secret": TV_CLIENT_SECRET,
+            "code": dev["device_code"],
+            "grant_type": "http://oauth.net/grant_type/device/1.0",
+        },
+        form=True,
+    )
+    if code == 200 and res.get("access_token"):
+        res["expires_at"] = time.time() + int(res.get("expires_in", 3600))
+        with open(OAUTH_PATH, "w") as f:
+            json.dump(res, f)
+        try:
+            os.remove(DEVICE_PATH)
+        except OSError:
+            pass
+        print("OK\tSigned in (TV Code)")
+        return
+    err = res.get("error", "")
+    if err in ("authorization_pending", "slow_down"):
+        print("PENDING")
+    else:
+        msg = res.get("error_description") or err or f"HTTP {code}"
+        print(f"ERROR\t{clean_tsv(msg)}")
+
+
+def cmd_auth_logout():
+    for p in (OAUTH_PATH, DEVICE_PATH, COOKIES_PATH):
+        try:
+            os.remove(p)
+        except OSError:
+            pass
+    print("OK")
+
+
+def innertube_request(endpoint, payload):
+    tok = load_oauth()
+    cookie_hdr, sapisid_auth = load_cookie_auth()
+    headers = {"User-Agent": UA_WEB}
+    if tok:
+        ctx = {
+            "client": {
+                "clientName": "TVHTML5",
+                "clientVersion": "7.20240724.13.00",
+                "hl": "en",
+                "gl": "US",
+            }
+        }
+        headers["User-Agent"] = UA_TV
+        headers["Authorization"] = f"Bearer {tok['access_token']}"
+        headers["X-Goog-Api-Format-Version"] = "2"
+    else:
+        ctx = {
+            "client": {
+                "clientName": "WEB",
+                "clientVersion": "2.20240724.01.00",
+                "hl": "en",
+                "gl": "US",
+            }
+        }
+        if cookie_hdr and sapisid_auth:
+            headers["Cookie"] = cookie_hdr
+            headers["Authorization"] = sapisid_auth
+            headers["Origin"] = "https://www.youtube.com"
+            headers["X-Origin"] = "https://www.youtube.com"
+
+    body = {"context": ctx}
+    body.update(payload)
+    code, res = http_json(f"https://www.youtube.com/youtubei/v1/{endpoint}?prettyPrint=false", data=body, headers=headers)
+    if code != 200:
+        return None
+    return res
+
+
+def text_of(obj):
+    if not isinstance(obj, dict):
+        return ""
+    if "simpleText" in obj:
+        return obj["simpleText"]
+    if "runs" in obj and isinstance(obj["runs"], list):
+        return "".join(r.get("text", "") for r in obj["runs"] if isinstance(r, dict))
+    return ""
+
+
+def extract_videos(node, out, seen):
+    if len(out) >= 30:
+        return
+    if isinstance(node, dict):
+        for key in ("videoRenderer", "gridVideoRenderer", "compactVideoRenderer", "tileRenderer"):
+            v = node.get(key)
+            if isinstance(v, dict):
+                vid = v.get("videoId") or v.get("contentId")
+                if not vid and isinstance(v.get("onSelectCommand"), dict):
+                    vid = v["onSelectCommand"].get("watchEndpoint", {}).get("videoId")
+                if vid and vid not in seen and re.match(r"^[A-Za-z0-9_-]{11}$", vid):
+                    seen.add(vid)
+                    title = text_of(v.get("title")) or text_of(v.get("header", {}).get("tileHeaderRenderer", {}).get("title"))
+                    if not title and isinstance(v.get("metadata"), dict):
+                        title = text_of(v["metadata"].get("tileMetadataRenderer", {}).get("title"))
+                    chan = text_of(v.get("longBylineText")) or text_of(v.get("shortBylineText")) or text_of(v.get("ownerText"))
+                    if not chan and isinstance(v.get("metadata"), dict):
+                        lines = v["metadata"].get("tileMetadataRenderer", {}).get("lines", [])
+                        if lines:
+                            chan = text_of(lines[0].get("lineRenderer", {}).get("items", [{}])[0].get("lineItemRenderer", {}).get("text"))
+                    dur = text_of(v.get("lengthText"))
+                    if not dur and isinstance(v.get("thumbnailOverlays"), list):
+                        for ov in v["thumbnailOverlays"]:
+                            if isinstance(ov, dict) and "thumbnailOverlayTimeStatusRenderer" in ov:
+                                dur = text_of(ov["thumbnailOverlayTimeStatusRenderer"].get("text"))
+                                break
+                    out.append((vid, title or vid, chan or "YouTube", dur or ""))
+        for val in node.values():
+            extract_videos(val, out, seen)
+    elif isinstance(node, list):
+        for item in node:
+            extract_videos(item, out, seen)
+
+
+def fetch_thumb(vid):
+    path = os.path.join(CACHE_DIR, f"{vid}.jpg")
+    if os.path.exists(path) and os.path.getsize(path) > 512:
+        return path
+    url = f"https://i.ytimg.com/vi/{vid}/mqdefault.jpg"
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": UA_WEB})
+        with urllib.request.urlopen(req, timeout=8) as r:
+            data = r.read()
+        if len(data) > 512:
+            with open(path, "wb") as f:
+                f.write(data)
+            return path
+    except Exception:
+        pass
+    return ""
+
+
+def emit_videos(videos):
+    ensure_dirs()
+    dl_map = downloads_map()
+    thumbs = {}
+    to_fetch = []
+    for vid, _, _, _ in videos:
+        dl = dl_map.get(vid)
+        dl_thumb = dl.get("thumb", "") if dl else ""
+        if dl_thumb and os.path.isfile(dl_thumb) and os.path.getsize(dl_thumb) > 512:
+            thumbs[vid] = dl_thumb
+        else:
+            to_fetch.append(vid)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as ex:
+        futs = {ex.submit(fetch_thumb, vid): vid for vid in to_fetch}
+        for fut in concurrent.futures.as_completed(futs):
+            vid = futs[fut]
+            try:
+                thumbs[vid] = fut.result() or ""
+            except Exception:
+                thumbs[vid] = ""
+    for vid, title, chan, dur in videos:
+        dl = dl_map.get(vid)
+        if dl:
+            local_file = dl.get("file", "")
+            sz = dl.get("size_bytes") or (os.path.getsize(local_file) if local_file and os.path.isfile(local_file) else 0)
+            size_str = format_size(sz)
+            is_dl = "1"
+        else:
+            local_file = ""
+            size_str = ""
+            is_dl = "0"
+        print(
+            f"{vid}\t{clean_tsv(title)}\t{clean_tsv(chan)}\t{clean_tsv(dur)}\t"
+            f"{clean_tsv(thumbs.get(vid, ''))}\t{is_dl}\t{clean_tsv(local_file)}\t{clean_tsv(size_str)}"
+        )
+
+
+def ytdlp_search(query, count=20):
+    import yt_dlp
+    opts = {
+        "quiet": True,
+        "no_warnings": True,
+        "extract_flat": True,
+        "skip_download": True,
+    }
+    if os.path.exists(COOKIES_PATH):
+        opts["cookiefile"] = COOKIES_PATH
+    out = []
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(f"ytsearch{count}:{query}", download=False)
+            for e in (info or {}).get("entries") or []:
+                vid = e.get("id")
+                if not vid:
+                    continue
+                d = e.get("duration")
+                dur = f"{int(d)//60}:{int(d)%60:02d}" if isinstance(d, (int, float)) else ""
+                out.append((vid, e.get("title") or vid, e.get("channel") or e.get("uploader") or "YouTube", dur))
+    except Exception:
+        return []
+    return out
+
+
+def cmd_feed(kind):
+    browse_id = "FEsubscriptions" if kind == "subs" else "FEwhat_to_watch"
+    data = innertube_request("browse", {"browseId": browse_id})
+    videos = []
+    if data:
+        extract_videos(data, videos, set())
+    if not videos and kind == "home":
+        videos = ytdlp_search("music OR tech OR news", 18)
+    emit_videos(videos)
+
+
+def cmd_search(query):
+    data = innertube_request("search", {"query": query})
+    videos = []
+    if data:
+        extract_videos(data, videos, set())
+    if not videos:
+        videos = ytdlp_search(query, 20)
+    emit_videos(videos)
+
+
+def _find_views(node):
+    if isinstance(node, dict):
+        if "videoPrimaryInfoRenderer" in node:
+            vc = node["videoPrimaryInfoRenderer"].get("viewCount", {}).get("videoViewCountRenderer", {})
+            return text_of(vc.get("shortViewCountText")) or text_of(vc.get("viewCount"))
+        for v in node.values():
+            res = _find_views(v)
+            if res:
+                return res
+    elif isinstance(node, list):
+        for x in node:
+            res = _find_views(x)
+            if res:
+                return res
+    return ""
+
+
+def cmd_watch_info(vid):
+    data = innertube_request("next", {"videoId": vid})
+    views = _find_views(data) if data else ""
+    if views:
+        print(f"META\t{clean_tsv(views)}")
+    videos = []
+    if data:
+        extract_videos(data, videos, {vid})
+    emit_videos(videos[:10])
+
+
+def cmd_play(vid):
+    dl = downloads_map().get(vid)
+    if dl and os.path.isfile(dl.get("file", "")):
+        print(f"URL\t{clean_tsv(dl['file'])}\t\t{clean_tsv(dl.get('title') or vid)}\t")
+        return
+    import yt_dlp
+    opts = {
+        "quiet": True,
+        "no_warnings": True,
+        "format": "bestvideo[vcodec^=avc1][height<=720][fps<=30][protocol=https]+bestaudio[ext=m4a][protocol=https]/bestvideo[vcodec^=avc1][height<=720][fps<=30]+bestaudio[ext=m4a]/bestvideo[vcodec^=avc1][height<=720]+bestaudio/best[vcodec^=avc1][height<=720]/18/best[height<=720]/best",
+        "noplaylist": True,
+    }
+    if os.path.exists(COOKIES_PATH):
+        opts["cookiefile"] = COOKIES_PATH
+    vurl = ""
+    aurl = ""
+    title = vid
+    ua = ""
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(f"https://www.youtube.com/watch?v={vid}", download=False)
+        title = info.get("title", vid)
+        req = info.get("requested_formats")
+        if req:
+            vurl = req[0].get("url", "")
+            if len(req) > 1:
+                aurl = req[1].get("url", "")
+            hdrs = req[0].get("http_headers") or info.get("http_headers") or {}
+        else:
+            vurl = info.get("url", "")
+            hdrs = info.get("http_headers") or {}
+        ua = hdrs.get("User-Agent", "")
+    except Exception as e:
+        yt_err = str(e)
+        data = innertube_request("player", {"videoId": vid}) or {}
+        sd = data.get("streamingData") or {}
+        vd = data.get("videoDetails") or {}
+        title = vd.get("title") or vid
+        fmts = [f for f in (sd.get("formats") or []) if f.get("url")]
+        if fmts:
+            fmts.sort(key=lambda f: int(f.get("height") or 0), reverse=True)
+            vurl = fmts[0]["url"]
+        elif sd.get("hlsManifestUrl"):
+            vurl = sd["hlsManifestUrl"]
+        else:
+            print(f"ERROR\t{clean_tsv(yt_err)}")
+            return
+    if not vurl:
+        print("ERROR\tNo playable stream found")
+        return
+    print(f"URL\t{clean_tsv(vurl)}\t{clean_tsv(aurl)}\t{clean_tsv(title)}\t{clean_tsv(ua)}")
+
+
+def cmd_downloads_list():
+    ensure_dirs()
+    entries = load_downloads_index()
+    entries.sort(key=lambda e: e.get("downloaded_at", 0), reverse=True)
+    for e in entries:
+        vid = e["id"]
+        fpath = e.get("file", "")
+        thumb = e.get("thumb", "")
+        if not (thumb and os.path.isfile(thumb)):
+            cached = os.path.join(CACHE_DIR, f"{vid}.jpg")
+            thumb = cached if os.path.isfile(cached) else ""
+        sz = e.get("size_bytes") or (os.path.getsize(fpath) if fpath and os.path.isfile(fpath) else 0)
+        print(
+            f"{vid}\t{clean_tsv(e.get('title') or vid)}\t{clean_tsv(e.get('channel') or 'YouTube')}\t"
+            f"{clean_tsv(e.get('duration') or '')}\t{clean_tsv(thumb)}\t1\t{clean_tsv(fpath)}\t{clean_tsv(format_size(sz))}"
+        )
+
+
+def _find_downloaded_file(vid, info=None):
+    if isinstance(info, dict):
+        for rd in info.get("requested_downloads") or []:
+            fp = rd.get("filepath")
+            if fp and os.path.isfile(fp) and os.path.getsize(fp) > 0:
+                return fp
+        fp = info.get("_filename")
+        if fp and os.path.isfile(fp) and os.path.getsize(fp) > 0:
+            return fp
+    mp4 = os.path.join(DOWNLOADS_DIR, f"{vid}.mp4")
+    if os.path.isfile(mp4) and os.path.getsize(mp4) > 0:
+        return mp4
+    if os.path.isdir(DOWNLOADS_DIR):
+        for name in os.listdir(DOWNLOADS_DIR):
+            if name.startswith(f"{vid}.") and os.path.splitext(name)[1].lower() in (".mp4", ".mkv", ".webm", ".m4v", ".mov"):
+                cand = os.path.join(DOWNLOADS_DIR, name)
+                if os.path.isfile(cand) and os.path.getsize(cand) > 0:
+                    return cand
+    return ""
+
+
+def _fmt_duration(d):
+    if isinstance(d, (int, float)) and d > 0:
+        d = int(d)
+        h, rem = divmod(d, 3600)
+        m, s = divmod(rem, 60)
+        if h:
+            return f"{h}:{m:02d}:{s:02d}"
+        return f"{m}:{s:02d}"
+    return ""
+
+
+def cmd_download(vid, title_hint="", channel_hint="", dur_hint=""):
+    if not valid_vid(vid):
+        print("ERROR\tInvalid video ID", flush=True)
+        return
+    ensure_dirs()
+    cleanup_partials(vid)
+    existing = downloads_map().get(vid)
+    if existing and os.path.isfile(existing.get("file", "")):
+        sz = existing.get("size_bytes") or os.path.getsize(existing["file"])
+        print(
+            f"OK\t{vid}\t{clean_tsv(existing['file'])}\t{clean_tsv(existing.get('thumb', ''))}\t{clean_tsv(format_size(sz))}",
+            flush=True,
+        )
+        return
+
+    print("PROGRESS\t0\tStarting download...", flush=True)
+    last_emit = [0.0, -1]
+
+    def emit_progress(pct, msg):
+        now = time.monotonic()
+        if pct != last_emit[1] and (now - last_emit[0] >= 0.35 or abs(pct - last_emit[1]) >= 2 or pct in (0, 99, 100)):
+            last_emit[0] = now
+            last_emit[1] = pct
+            print(f"PROGRESS\t{pct}\t{clean_tsv(msg)}", flush=True)
+
+    final_path = ""
+    title = title_hint or vid
+    channel = channel_hint or "YouTube"
+    duration = dur_hint or ""
+    err_msg = ""
+
+    try:
+        import yt_dlp
+
+        def hook(d):
+            st = d.get("status")
+            info_d = d.get("info_dict") or {}
+            kind = "audio" if info_d.get("vcodec") == "none" else "video"
+            if st == "downloading":
+                dl_b = d.get("downloaded_bytes") or 0
+                tot_b = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+                if tot_b > 0:
+                    pct = max(0, min(98, int(dl_b * 100 / tot_b)))
+                    emit_progress(pct, f"Downloading {kind} {pct}%...")
+                else:
+                    mb = dl_b / (1024 * 1024)
+                    emit_progress(0, f"Downloading {kind} {mb:.1f} MB...")
+            elif st == "finished":
+                emit_progress(99, "Merging video & audio...")
+
+        opts = {
+            "quiet": True,
+            "no_warnings": True,
+            "noprogress": True,
+            "noplaylist": True,
+            "format": "bestvideo[vcodec^=avc1][height<=720][fps<=30][protocol=https]+bestaudio[ext=m4a][protocol=https]/bestvideo[vcodec^=avc1][height<=720][fps<=30]+bestaudio[ext=m4a]/bestvideo[vcodec^=avc1][height<=720]+bestaudio/best[vcodec^=avc1][height<=720]/18/best[height<=720]/best",
+            "merge_output_format": "mp4",
+            "outtmpl": os.path.join(DOWNLOADS_DIR, f"{vid}.%(ext)s"),
+            "progress_hooks": [hook],
+        }
+        if os.path.exists(COOKIES_PATH):
+            opts["cookiefile"] = COOKIES_PATH
+
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(f"https://www.youtube.com/watch?v={vid}", download=True)
+        if isinstance(info, dict):
+            title = info.get("title") or title
+            channel = info.get("channel") or info.get("uploader") or channel
+            duration = _fmt_duration(info.get("duration")) or duration
+        final_path = _find_downloaded_file(vid, info)
+    except Exception as e:
+        err_msg = str(e)
+
+    if not final_path:
+        # Fallback: direct InnerTube progressive format stream
+        try:
+            data = innertube_request("player", {"videoId": vid}) or {}
+            sd = data.get("streamingData") or {}
+            vd = data.get("videoDetails") or {}
+            if vd.get("title"):
+                title = vd["title"]
+            if vd.get("author"):
+                channel = vd["author"]
+            if vd.get("lengthSeconds") and not duration:
+                try:
+                    duration = _fmt_duration(int(vd["lengthSeconds"]))
+                except Exception:
+                    pass
+            fmts = [f for f in (sd.get("formats") or []) if f.get("url")]
+            if fmts:
+                fmts.sort(key=lambda f: int(f.get("height") or 0), reverse=True)
+                url = fmts[0]["url"]
+                part_path = os.path.join(DOWNLOADS_DIR, f"{vid}.mp4.part")
+                dst_path = os.path.join(DOWNLOADS_DIR, f"{vid}.mp4")
+                ua_dl = UA_TV if load_oauth() else UA_WEB
+                req = urllib.request.Request(url, headers={"User-Agent": ua_dl})
+                with urllib.request.urlopen(req, timeout=30) as resp:
+                    total = int(resp.headers.get("Content-Length") or 0)
+                    done = 0
+                    with open(part_path, "wb") as out_f:
+                        while True:
+                            chunk = resp.read(65536)
+                            if not chunk:
+                                break
+                            out_f.write(chunk)
+                            done += len(chunk)
+                            if total > 0:
+                                pct = max(0, min(98, int(done * 100 / total)))
+                                emit_progress(pct, f"Downloading {pct}%...")
+                            else:
+                                emit_progress(0, f"Downloading {done / (1024 * 1024):.1f} MB...")
+                if os.path.isfile(part_path) and os.path.getsize(part_path) > 0:
+                    os.replace(part_path, dst_path)
+                    final_path = dst_path
+        except Exception as e2:
+            if not err_msg:
+                err_msg = str(e2)
+
+    if not final_path or not os.path.isfile(final_path) or os.path.getsize(final_path) == 0:
+        cleanup_partials(vid)
+        print(f"ERROR\t{clean_tsv(err_msg or 'Download failed')}", flush=True)
+        return
+
+    cleanup_partials(vid)
+    thumb_dst = os.path.join(DOWNLOADS_DIR, f"{vid}.jpg")
+    thumb_src = fetch_thumb(vid)
+    if thumb_src and os.path.isfile(thumb_src):
+        try:
+            shutil.copy2(thumb_src, thumb_dst)
+        except Exception:
+            thumb_dst = thumb_src
+    elif not os.path.isfile(thumb_dst):
+        thumb_dst = ""
+
+    size_bytes = os.path.getsize(final_path)
+    entries = [e for e in load_downloads_index() if e.get("id") != vid]
+    entries.append({
+        "id": vid,
+        "title": title,
+        "channel": channel,
+        "duration": duration,
+        "file": final_path,
+        "thumb": thumb_dst,
+        "size_bytes": size_bytes,
+        "downloaded_at": int(time.time()),
+    })
+    save_downloads_index(entries)
+    print(f"OK\t{vid}\t{clean_tsv(final_path)}\t{clean_tsv(thumb_dst)}\t{clean_tsv(format_size(size_bytes))}", flush=True)
+
+
+def cmd_download_delete(vid):
+    if not valid_vid(vid):
+        print("ERROR\tInvalid video ID")
+        return
+    entries = load_downloads_index()
+    kept = []
+    for e in entries:
+        if e.get("id") == vid:
+            for p in (e.get("file", ""), e.get("thumb", "")):
+                if p and os.path.exists(p):
+                    try:
+                        os.remove(p)
+                    except OSError:
+                        pass
+        else:
+            kept.append(e)
+    save_downloads_index(kept)
+    if os.path.isdir(DOWNLOADS_DIR):
+        prefix = f"{vid}."
+        for name in os.listdir(DOWNLOADS_DIR):
+            if name.startswith(prefix):
+                try:
+                    os.remove(os.path.join(DOWNLOADS_DIR, name))
+                except OSError:
+                    pass
+    print(f"OK\t{vid}")
+
+
+def main():
+    try:
+        sys.stdout.reconfigure(line_buffering=True)
+    except Exception:
+        pass
+    if len(sys.argv) < 2:
+        sys.exit(2)
+    cmd = sys.argv[1]
+    if cmd == "auth-status":
+        cmd_auth_status()
+    elif cmd == "auth-code-start":
+        cmd_auth_code_start()
+    elif cmd == "auth-code-poll":
+        cmd_auth_code_poll()
+    elif cmd == "auth-logout":
+        cmd_auth_logout()
+    elif cmd == "feed" and len(sys.argv) >= 3:
+        cmd_feed(sys.argv[2])
+    elif cmd == "search" and len(sys.argv) >= 3:
+        cmd_search(sys.argv[2])
+    elif cmd == "play" and len(sys.argv) >= 3:
+        cmd_play(sys.argv[2])
+    elif cmd == "watch-info" and len(sys.argv) >= 3:
+        cmd_watch_info(sys.argv[2])
+    elif cmd == "downloads-list":
+        cmd_downloads_list()
+    elif cmd == "download" and len(sys.argv) >= 3:
+        title_hint = sys.argv[3] if len(sys.argv) >= 4 else ""
+        channel_hint = sys.argv[4] if len(sys.argv) >= 5 else ""
+        dur_hint = sys.argv[5] if len(sys.argv) >= 6 else ""
+        cmd_download(sys.argv[2], title_hint, channel_hint, dur_hint)
+    elif cmd == "download-delete" and len(sys.argv) >= 3:
+        cmd_download_delete(sys.argv[2])
+    else:
+        sys.exit(2)
+
+
+if __name__ == "__main__":
+    main()

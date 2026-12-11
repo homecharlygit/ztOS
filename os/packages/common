@@ -46,6 +46,8 @@ noto-fonts-emoji
 libpulse
 ttf-dejavu
 wl-clipboard
+# remote screen mirroring & control over VNC (scripts/s8p-mirror.sh)
+wayvnc
 wpewebkit
 # the browser's audio and video (WebKit plays media through GStreamer)
 gst-plugins-base
@@ -64,6 +66,9 @@ wayland freetype2 harfbuzz fontconfig libpng libglvnd
 python-cryptography
 libsodium openssl sqlite zlib curl systemd-libs
 
+# optional ztOS apps (on-demand): KDE Connect JSON & media decoding libraries
+jansson libwebp giflib ffmpeg libjpeg-turbo
+
 # the SDK: apps in Python and Qt
 python
 pyside6
@@ -77,13 +82,8 @@ nodejs
 npm
 gnome-terminal
 
-# Android apps: Waydroid (the GSI ships its recipe; ztos-waydroid-images fetches
-# and strips the pinned Android 13 image at first boot), with what its scripts use
-waydroid
-lxc
-python-gbinder
-nftables
-dnsmasq
+# Android apps: Waydroid is optional on-demand (sudo ztos-waydroid-install fetches
+# the packages and pinned Android 13 image). Keep the shared helpers here.
 python-dbus
 python-gobject
 curl
