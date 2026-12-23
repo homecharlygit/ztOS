@@ -1,0 +1,36 @@
+From 3f5a399bc554b3287691642cadaa1506af034c1f Mon Sep 17 00:00:00 2001
+From: homecharlygit <carlosjs12@proton.me>
+Date: Tue, 8 Dec 2026 17:16:35 -0600
+Subject: [PATCH 19/20] mfd: sec: hand the S2MPS16 RTC its alarm interrupt
+
+Mainline's sec-common now passes the RTC alarm IRQ as a named resource
+(s2mps14_rtc_resources); the S2MPS16 cell from the v1 series predates
+that, so its RTC would come up without alarms.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/mfd/sec-common.c | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/mfd/sec-common.c b/drivers/mfd/sec-common.c
+index 12791acf0..282343b84 100644
+--- a/drivers/mfd/sec-common.c
++++ b/drivers/mfd/sec-common.c
+@@ -88,9 +88,13 @@ static const struct mfd_cell s2mps15_devs[] = {
+ 	MFD_CELL_OF("s2mps13-clk", NULL, NULL, 0, 0, "samsung,s2mps13-clk"),
+ };
+ 
++static const struct resource s2mps16_rtc_resources[] = {
++	DEFINE_RES_IRQ_NAMED(S2MPS16_IRQ_RTCA0, "alarm"),
++};
++
+ static const struct mfd_cell s2mps16_devs[] = {
+ 	MFD_CELL_NAME("s2mps16-regulator"),
+-	MFD_CELL_NAME("s2mps16-rtc"),
++	MFD_CELL_RES("s2mps16-rtc", s2mps16_rtc_resources),
+ 	MFD_CELL_OF("s2mps16-clk", NULL, NULL, 0, 0, "samsung,s2mps16-clk"),
+ };
+ 
+-- 
+2.56.1
+

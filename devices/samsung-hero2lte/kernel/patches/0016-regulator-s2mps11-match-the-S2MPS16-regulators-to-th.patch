@@ -1,0 +1,45 @@
+From cd4e235459559601e44b2de80b72a88f348ff258 Mon Sep 17 00:00:00 2001
+From: homecharlygit <carlosjs12@proton.me>
+Date: Tue, 8 Dec 2026 18:16:48 -0600
+Subject: [PATCH] regulator: s2mps11: match the S2MPS16 regulators to their DT
+ nodes
+
+Mainline's s2mps11 driver now registers each regulator with
+devm_regulator_register() and lets the core find its node through
+.of_match/.regulators_node, as the S2MPS15 descriptors do. The S2MPS16
+descriptors from the v1 series predate that and set neither, so every
+S2MPS16 regulator came up without its DT node: no constraints, and no
+phandle to it resolved. On the Galaxy S7 edge the SD card (vqmmc =
+ldo2) and the USB DRD glue (vdd10/vdd33 = ldo4/ldo6) then waited on
+probe deferral forever.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/regulator/s2mps11.c | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/drivers/regulator/s2mps11.c b/drivers/regulator/s2mps11.c
+index 8a4bc73dd..654a47a46 100644
+--- a/drivers/regulator/s2mps11.c
++++ b/drivers/regulator/s2mps11.c
+@@ -1840,6 +1840,8 @@ static const struct regulator_ops s2mps16_buck_ops = {
+ #define regulator_desc_s2mps16_ldo(num, min, step) {		\
+ 	.name		= "ldo"#num,				\
+ 	.id		= S2MPS16_LDO##num,			\
++	.of_match	= of_match_ptr("ldo"#num),		\
++	.regulators_node = of_match_ptr("regulators"),		\
+ 	.ops		= &s2mps16_ldo_ops,			\
+ 	.type		= REGULATOR_VOLTAGE,			\
+ 	.owner		= THIS_MODULE,				\
+@@ -1856,6 +1858,8 @@ static const struct regulator_ops s2mps16_buck_ops = {
+ #define regulator_desc_s2mps16_buck(num, min, step, vsel, enable) {	\
+ 	.name		= "buck"#num,					\
+ 	.id		= S2MPS16_BUCK##num,				\
++	.of_match	= of_match_ptr("buck"#num),			\
++	.regulators_node = of_match_ptr("regulators"),			\
+ 	.ops		= &s2mps16_buck_ops,				\
+ 	.type		= REGULATOR_VOLTAGE,				\
+ 	.owner		= THIS_MODULE,					\
+-- 
+2.56.1
+

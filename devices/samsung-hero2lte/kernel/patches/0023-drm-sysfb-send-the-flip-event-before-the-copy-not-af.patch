@@ -1,0 +1,60 @@
+From 97fda4f5a175bbc3278626e0b0919cf494ed9437 Mon Sep 17 00:00:00 2001
+From: homecharlygit <carlosjs12@proton.me>
+Date: Wed, 9 Dec 2026 17:05:29 -0600
+Subject: [PATCH] drm/sysfb: send the flip event before the copy, not after
+
+With no vblank, the atomic helpers fake the flip event once the plane
+update, that is the CPU copy into the framebuffer, is done. Compositors
+wait for that event before drawing the next frame, so drawing and
+copying took turns: on the Galaxy S7, about 14 ms each, held under
+36 frames a second.
+
+Send the event before copying. The copy reads only this commit's
+buffer, which the compositor keeps until the next event; that event
+comes from the next commit, whose tail waits for this commit's hw_done
+(the helpers' commit dependencies), so a buffer handed back is never
+still being read.
+---
+ drivers/gpu/drm/sysfb/drm_sysfb_modeset.c | 19 +++++++++++++++++++
+ 1 file changed, 19 insertions(+)
+
+diff --git a/drivers/gpu/drm/sysfb/drm_sysfb_modeset.c b/drivers/gpu/drm/sysfb/drm_sysfb_modeset.c
+index 8ee0adae2..dd8ea2a3d 100644
+--- a/drivers/gpu/drm/sysfb/drm_sysfb_modeset.c
++++ b/drivers/gpu/drm/sysfb/drm_sysfb_modeset.c
+@@ -15,6 +15,7 @@
+ #include <drm/drm_gem_framebuffer_helper.h>
+ #include <drm/drm_panic.h>
+ #include <drm/drm_print.h>
++#include <drm/drm_vblank.h>
+ #include <drm/drm_probe_helper.h>
+ 
+ #include "drm_sysfb_helper.h"
+@@ -410,6 +411,24 @@ void drm_sysfb_plane_helper_atomic_update(struct drm_plane *plane, struct drm_at
+ 	if (!drm_dev_enter(dev, &idx))
+ 		goto out_drm_gem_fb_end_cpu_access;
+ 
++	/*
++	 * There is no vblank: the event would be faked once the copy below is
++	 * done, and the compositor waits for it before drawing its next frame,
++	 * so drawing and copying took turns (on the Galaxy S7, 14 ms each).
++	 * Send it now instead. This copy reads only this commit's buffer,
++	 * which the compositor keeps until the next event, and the next
++	 * commit's copy waits for this one (the helpers' commit dependencies),
++	 * so the buffer the compositor gets back is never being read.
++	 */
++	if (crtc_state->no_vblank && crtc_state->event) {
++		unsigned long flags;
++
++		spin_lock_irqsave(&dev->event_lock, flags);
++		drm_crtc_send_vblank_event(plane_state->crtc, crtc_state->event);
++		crtc_state->event = NULL;
++		spin_unlock_irqrestore(&dev->event_lock, flags);
++	}
++
+ 	drm_atomic_helper_damage_iter_init(&iter, old_plane_state, plane_state);
+ 	drm_atomic_for_each_plane_damage(&iter, &damage) {
+ 		struct iosys_map dst = sysfb->fb_addr;
+-- 
+2.56.1
+

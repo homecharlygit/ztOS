@@ -1,0 +1,113 @@
+From 3cf2bcd55ca7e064dfd4a78dc25ea4cc83db86f1 Mon Sep 17 00:00:00 2001
+From: homecharlygit <carlosjs12@proton.me>
+Date: Tue, 8 Dec 2026 22:24:30 -0600
+Subject: [PATCH 20/20] phy: samsung-ufs: add Exynos8890 UFS PHY
+
+The Exynos8890 has the Exynos7's embedded combo PHY, but Samsung's
+universal8890 kernel programs it with other values (the hero boards'
+phy-init and HS calibration tables) and reads the CDR lock status at
+0x6e. With the Exynos7's values the link came up in PWM but every UIC
+power mode change failed (PA generic errors) on the Galaxy S7 edge.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ drivers/phy/samsung/phy-exynos7-ufs.c | 58 +++++++++++++++++++++++++++
+ drivers/phy/samsung/phy-samsung-ufs.c |  3 ++
+ drivers/phy/samsung/phy-samsung-ufs.h |  1 +
+ 3 files changed, 62 insertions(+)
+
+diff --git a/drivers/phy/samsung/phy-exynos7-ufs.c b/drivers/phy/samsung/phy-exynos7-ufs.c
+index 15eec1d9e..d546e36a7 100644
+--- a/drivers/phy/samsung/phy-exynos7-ufs.c
++++ b/drivers/phy/samsung/phy-exynos7-ufs.c
+@@ -84,3 +84,61 @@ const struct samsung_ufs_phy_drvdata exynos7_ufs_phy = {
+ 	.cdr_lock_status_offset = EXYNOS7_EMBEDDED_COMBO_PHY_CDR_LOCK_STATUS,
+ 	.wait_for_cdr = samsung_ufs_phy_wait_for_lock_acq,
+ };
++
++/*
++ * Exynos8890: the same embedded combo PHY, but Samsung's universal8890 kernel
++ * programs it with its own values (exynos8890-hero*_common.dtsi: phy-init,
++ * calib-of-hs-rate-a/b, post-calib-of-hs-rate-a/b, ufs-wait-cdr-lock), and
++ * the CDR lock status sits at 0x6e. One lane; both HS series are the same.
++ */
++static const struct samsung_ufs_phy_cfg exynos8890_pre_init_cfg[] = {
++	PHY_COMN_REG_CFG(0x00f, 0xfa, PWR_MODE_ANY),
++	PHY_COMN_REG_CFG(0x010, 0x82, PWR_MODE_ANY),
++	PHY_COMN_REG_CFG(0x011, 0x1e, PWR_MODE_ANY),
++	PHY_COMN_REG_CFG(0x012, 0x80, PWR_MODE_ANY),
++	PHY_COMN_REG_CFG(0x017, 0x94, PWR_MODE_ANY),
++	PHY_TRSV_REG_CFG(0x034, 0x31, PWR_MODE_ANY),
++	PHY_TRSV_REG_CFG(0x035, 0x40, PWR_MODE_ANY),
++	PHY_TRSV_REG_CFG(0x038, 0x3f, PWR_MODE_ANY),
++	PHY_TRSV_REG_CFG(0x049, 0x00, PWR_MODE_ANY),
++	PHY_TRSV_REG_CFG(0x04a, 0x10, PWR_MODE_ANY),
++	PHY_TRSV_REG_CFG(0x04c, 0x5b, PWR_MODE_ANY),
++	PHY_TRSV_REG_CFG(0x05c, 0x14, PWR_MODE_ANY),
++	END_UFS_PHY_CFG
++};
++
++static const struct samsung_ufs_phy_cfg exynos8890_pre_pwr_hs_cfg[] = {
++	PHY_TRSV_REG_CFG(0x035, 0x40, PWR_MODE_HS_G1_ANY),
++	PHY_TRSV_REG_CFG(0x035, 0x40, PWR_MODE_HS_G2_ANY),
++	PHY_TRSV_REG_CFG(0x034, 0x32, PWR_MODE_HS_G3_ANY),
++	PHY_TRSV_REG_CFG(0x035, 0x42, PWR_MODE_HS_G3_ANY),
++	PHY_TRSV_REG_CFG(0x037, 0x43, PWR_MODE_HS_G3_ANY),
++	END_UFS_PHY_CFG
++};
++
++static const struct samsung_ufs_phy_cfg exynos8890_post_pwr_hs_cfg[] = {
++	PHY_TRSV_REG_CFG(0x049, 0x02, PWR_MODE_HS_G2_ANY),
++	PHY_TRSV_REG_CFG(0x04a, 0x37, PWR_MODE_HS_G2_ANY),
++	PHY_TRSV_REG_CFG(0x049, 0x02, PWR_MODE_HS_G3_ANY),
++	PHY_TRSV_REG_CFG(0x04a, 0x37, PWR_MODE_HS_G3_ANY),
++	END_UFS_PHY_CFG
++};
++
++static const struct samsung_ufs_phy_cfg *exynos8890_ufs_phy_cfgs[CFG_TAG_MAX] = {
++	[CFG_PRE_INIT]		= exynos8890_pre_init_cfg,
++	[CFG_PRE_PWR_HS]	= exynos8890_pre_pwr_hs_cfg,
++	[CFG_POST_PWR_HS]	= exynos8890_post_pwr_hs_cfg,
++};
++
++const struct samsung_ufs_phy_drvdata exynos8890_ufs_phy = {
++	.cfgs = exynos8890_ufs_phy_cfgs,
++	.isol = {
++		.offset = 0x724,
++		.mask = EXYNOS7_EMBEDDED_COMBO_PHY_CTRL_MASK,
++		.en = EXYNOS7_EMBEDDED_COMBO_PHY_CTRL_EN,
++	},
++	.clk_list = exynos7_ufs_phy_clks,
++	.num_clks = ARRAY_SIZE(exynos7_ufs_phy_clks),
++	.cdr_lock_status_offset = 0x6e,
++	.wait_for_cdr = samsung_ufs_phy_wait_for_lock_acq,
++};
+diff --git a/drivers/phy/samsung/phy-samsung-ufs.c b/drivers/phy/samsung/phy-samsung-ufs.c
+index ee665f26c..4655f4ee5 100644
+--- a/drivers/phy/samsung/phy-samsung-ufs.c
++++ b/drivers/phy/samsung/phy-samsung-ufs.c
+@@ -360,6 +360,9 @@ static const struct of_device_id samsung_ufs_phy_match[] = {
+ 	}, {
+ 		.compatible = "samsung,exynos7-ufs-phy",
+ 		.data = &exynos7_ufs_phy,
++	}, {
++		.compatible = "samsung,exynos8890-ufs-phy",
++		.data = &exynos8890_ufs_phy,
+ 	}, {
+ 		.compatible = "samsung,exynosautov9-ufs-phy",
+ 		.data = &exynosautov9_ufs_phy,
+diff --git a/drivers/phy/samsung/phy-samsung-ufs.h b/drivers/phy/samsung/phy-samsung-ufs.h
+index f2c2e744e..80a1f6342 100644
+--- a/drivers/phy/samsung/phy-samsung-ufs.h
++++ b/drivers/phy/samsung/phy-samsung-ufs.h
+@@ -155,6 +155,7 @@ void samsung_ufs_phy_config(struct samsung_ufs_phy *phy,
+ 			    const struct samsung_ufs_phy_cfg *cfg, u8 lane);
+ 
+ extern const struct samsung_ufs_phy_drvdata exynos7_ufs_phy;
++extern const struct samsung_ufs_phy_drvdata exynos8890_ufs_phy;
+ extern const struct samsung_ufs_phy_drvdata exynosautov9_ufs_phy;
+ extern const struct samsung_ufs_phy_drvdata exynosautov920_ufs_phy;
+ extern const struct samsung_ufs_phy_drvdata fsd_ufs_phy;
+-- 
+2.56.1
+
