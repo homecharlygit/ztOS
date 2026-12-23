@@ -1,0 +1,40 @@
+From 7a36f3420a05982a5a737a996368466214f13343 Mon Sep 17 00:00:00 2001
+From: homecharlygit <carlosjs12@proton.me>
+Date: Wed, 23 Dec 2026 23:53:03 +0100
+Subject: [PATCH] arm64: dts: exynos: hero2lte: add the MAX77854 fuel gauge
+
+The S7 edge's MAX77854 contains a MAX17050-compatible fuel gauge at
+address 0x36 on hsi2c_1. Its 10 mOhm sense resistor (Samsung's
+fg_resistor = 1 on these board revisions) enables the mainline
+max17042 driver's current-sense path, so add the node under the bus
+already enabled for the MAX77854's MUIC.
+---
+ arch/arm64/boot/dts/exynos/exynos8890-hero2lte.dts | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/exynos/exynos8890-hero2lte.dts b/arch/arm64/boot/dts/exynos/exynos8890-hero2lte.dts
+index 0cd24a3e9..939031fc4 100644
+--- a/arch/arm64/boot/dts/exynos/exynos8890-hero2lte.dts
++++ b/arch/arm64/boot/dts/exynos/exynos8890-hero2lte.dts
+@@ -60,6 +60,18 @@ decon-vclk@13960000 {
+ 
+ &hsi2c_1 {
+ 	status = "okay";
++
++	/*
++	 * The MAX77854's fuel gauge is a MAX17050 (same register map) with a
++	 * 10 mOhm sense resistor (Samsung's fg_resistor = 1 for this board).
++	 * S-Boot has already initialized it; the mainline max17042 driver
++	 * exposes it as a battery power supply.
++	 */
++	fuel-gauge@36 {
++		compatible = "maxim,max17050";
++		reg = <0x36>;
++		maxim,rsns-microohm = <10000>;
++	};
+ };
+ 
+ &pmu_system_controller {
+-- 
+2.53.0
+

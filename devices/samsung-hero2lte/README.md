@@ -10,10 +10,10 @@ and copies to the display. It takes the touchscreen (S6SA552, a new driver)
 as its touch device.
 
 What the kernel drives: the 4 A53 cores, 4 GB of RAM, simpledrm, the GPU,
-the touchscreen, the S2MPS16 PMIC and RTC, the keys, the microSD slot, the
-internal UFS storage (Toshiba THGBF7G8K4LBATRA, 32 GB, HS-G3 rate B, one
-lane), and USB device mode once the initramfs has closed the MAX77854
-MUIC's switch.
+the touchscreen, the S2MPS16 PMIC and RTC, the MAX77854's fuel gauge
+(MAX17050-compatible), the keys, the microSD slot, the internal UFS storage
+(Toshiba THGBF7G8K4LBATRA, 32 GB, HS-G3 rate B, one lane), and USB device
+mode once the initramfs has closed the MAX77854 MUIC's switch.
 Keep TWRP in RECOVERY.
 
 Only the Exynos SM-G935F (and probably G935FD, untested). The US SM-G935U/V/T
@@ -33,13 +33,13 @@ None of it is in a public git tree, so the patches come from
 patchwork.kernel.org (series 1002186, 1002209, 1012973, 1002211, 1002166), with
 the binding documents left out where they no longer applied, and the driver
 hunks rebased by hand onto 7.3 (`clk-pll`, `sec-common`, `sec-i2c`,
-`clk-s2mps11`, `rtc-s5m`, `s2mps11`). Authorship is kept: 13 of the 27 patches
+`clk-s2mps11`, `rtc-s5m`, `s2mps11`). Authorship is kept: 13 of the 28 patches
 are Ivaylo's.
 
 The whole tree, with authorship, is published as
 [samsung-hero2lte-mainline](https://github.com/homecharlygit/samsung-hero2lte-mainline).
 
-ztOS adds fourteen:
+ztOS adds fifteen:
 
 - `0014`: mainline's `sec-common` now passes the RTC alarm IRQ as a resource;
   the S2MPS16 cell is given it like the S2MPS13-15.
@@ -115,20 +115,25 @@ ztOS adds fourteen:
   battery. So the edge's tree includes herolte's and sets the model,
   compatible, S-Boot's reboot reasons (PMU INFORM3, as on the 8895) and the
   boot shim's S-Boot mode placeholder.
+- `0028`: the MAX77854's fuel gauge node on `hsi2c_1` (a MAX17050-compatible
+  gauge at 0x36 with a 10 mOhm sense resistor): mainline's `max17042` driver
+  reports capacity, voltage, current and temperature. Without a charger driver
+  its status stays unknown.
 
 What that gives, on paper: the 4 Cortex-A53 cores (the Mongoose cores are left
 off upstream: their TLB erratum), S-Boot's framebuffer through simpledrm, the
 keys, the PMICs, the microSD card, USB device mode, the watchdog, pstore.
 
 **Missing:** a display driver (DECON: no brightness or screen off; simpledrm
-only), Wi-Fi, Bluetooth, audio, modem, sensors, the battery and charger
-(MAX77854), CPU frequency scaling, the big (Mongoose) cores.
+only), Wi-Fi, Bluetooth, audio, modem, sensors, the charger (MAX77854: no
+charging status or current limits yet), CPU frequency scaling, the big
+(Mongoose) cores.
 
 ## What is in this folder
 
 | File | What it does |
 |---|---|
-| `kernel/patches/` | the 27 patches above, on mainline `a804c5742bff` (7.3, the start of the 7.4 merge window; the same base as dream2lte) |
+| `kernel/patches/` | the 28 patches above, on mainline `a804c5742bff` (7.3, the start of the 7.4 merge window; the same base as dream2lte) |
 | `kernel/hero2lte.fragment` | the board config: only Exynos, simpledrm, pstore, reboot modes, S2MPS16 + MAX77838, SD card, USB gadget; hangs and oopses reboot |
 | `kernel/ztos.fragment` | the GSI's kernel contract, as for the S8+, with module version `-ztos-hero2lte` |
 | `kernel/init` | the initramfs: closes the MAX77854 MUIC's USB switch, then finds the root: `ztos.root=`, USERDATA or an ext4 labelled `ztos-root` (an SD card partition). Without one it stays up: logs on the screen, and a USB NCM link with a shell on 172.16.42.1 (the same IDs and addresses as `zboot-usb-gadget`), after pointing the MAX77854 MUIC's switch at the AP (S-Boot leaves it open; no mainline driver), with a shell on port 23 (`nc`); the devices still waiting on probe deferral are printed on the screen, and any button reboots to TWRP |

@@ -5,8 +5,8 @@
 # The kernel is mainline 7.3 with Ivaylo Ivanov's Exynos 8890 series and
 # ztOS's patches (devices/samsung-hero2lte/kernel). It drives far less of
 # this phone than the S8+'s: S-Boot's framebuffer (simpledrm, no brightness),
-# the GPU (panfrost), the touchscreen, the A53 cores, the PMIC, the keys,
-# microSD, UFS and USB device mode.
+# the GPU (panfrost), the touchscreen, the A53 cores, the PMIC, the MAX77854's
+# fuel gauge, the keys, microSD, UFS and USB device mode.
 # Everything else is "none" until a driver exists.
 
 [device]
@@ -22,8 +22,9 @@ scale = 2.5
 min = "0.2.3"
 
 [ial.Power1]
-# No fuel gauge or charger driver yet (MAX77854): the generic backend finds
-# no battery and reports mains power.
+# The MAX77854's MAX17050-compatible fuel gauge (mainline max17042 driver)
+# reports capacity, voltage, current and temperature. No charger driver yet,
+# so ChargerOnline stays false and Status unknown.
 backend = "generic"
 
 [ial.Perf1]
