@@ -224,6 +224,31 @@ def install_phone(root_image: Path, ask) -> None:
     say("done: ztOS starts on the phone (the first start takes a minute)")
 
 
+# --- the Galaxy S7 edge (hero2lte) ----------------------------------------------
+
+HERO2LTE_GUIDE = """
+Installing ztOS on a Samsung Galaxy S7 edge (SM-G935F, "hero2lte")
+=================================================================
+
+The installer builds the S7 edge's system; writing it to the phone is done from
+TWRP, because a wrong partition here costs the phone its identity. Everything
+on the phone's user data partition (USERDATA) is ERASED. Never write EFS.
+
+  1. Build the kernel and boot image (see devices/samsung-hero2lte/README.md):
+       BUSYBOX=/path/to/busybox.static STOCK_BOOT=stock/hero2lte/BOOT.img \\
+         devices/samsung-hero2lte/kernel/build-boot.sh --dev-recovery
+  2. Build the system:
+       installer/ztos build --target hero2lte --ssh-key ~/.ssh/id_ed25519.pub
+  3. Pack the TWRP-flashable zip:
+       BUSYBOX=/path/to/busybox.static devices/samsung-hero2lte/twrp/make-zip.sh
+  4. Start TWRP (Volume Up + Home + Power), back up BOOT, RECOVERY and EFS,
+     then install out/ztOS-hero2lte-<version>-<date>.zip and reboot to System.
+     Connect over USB with: ssh <user>@172.16.42.1
+
+The exact details and hardware status are in devices/samsung-hero2lte/README.md.
+"""
+
+
 # --- a PC: a btrfs subvolume next to the system already there ---------------------
 
 

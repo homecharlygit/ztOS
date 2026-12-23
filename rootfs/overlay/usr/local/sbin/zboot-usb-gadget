@@ -11,8 +11,12 @@ mkdir -p "$g/strings/0x409" "$g/configs/c.1/strings/0x409" \
 echo 0x1d6b > "$g/idVendor"
 echo 0x0104 > "$g/idProduct"
 echo "zboot" > "$g/strings/0x409/manufacturer"
-echo "Galaxy S9 Arch Linux ARM" > "$g/strings/0x409/product"
-echo "starlte" > "$g/strings/0x409/serialnumber"
+dev_name=$(sed -n 's/^name *= *"\(.*\)"$/\1/p' /vendor/ztos/manifest.toml 2>/dev/null | head -n1)
+dev_code=$(sed -n 's/^codename *= *"\(.*\)"$/\1/p' /vendor/ztos/manifest.toml 2>/dev/null | head -n1)
+[ -n "$dev_name" ] || dev_name="ztOS phone"
+[ -n "$dev_code" ] || dev_code=$(cat /etc/hostname 2>/dev/null || echo ztos)
+echo "$dev_name" > "$g/strings/0x409/product"
+echo "$dev_code" > "$g/strings/0x409/serialnumber"
 echo "ncm+acm" > "$g/configs/c.1/strings/0x409/configuration"
 echo 02:5a:42:00:00:01 > "$g/functions/ncm.usb0/dev_addr"
 echo 02:5a:42:00:00:02 > "$g/functions/ncm.usb0/host_addr"

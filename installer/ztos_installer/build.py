@@ -22,19 +22,21 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]          # the repository
 OS = ROOT / "os"
-WORK = ROOT / "build" / "ztos"
+WORK = Path(os.environ.get("ZTOS_WORK") or (ROOT / "build" / "ztos"))
 # The base system each architecture starts from: Arch Linux ARM's root
 # tarball for the phones, Arch Linux's bootstrap tarball for PCs (its files
 # sit under root.x86_64/).
 TARBALLS = {
-    "aarch64": (ROOT / "build" / "alarm.tar.gz",
+    "aarch64": (Path(os.environ.get("ZTOS_WORK") or (ROOT / "build")).parent / "alarm.tar.gz"
+                if not os.environ.get("ZTOS_WORK") else Path(os.environ["ZTOS_WORK"]) / "alarm.tar.gz",
                 "http://os.archlinuxarm.org/os/ArchLinuxARM-aarch64-latest.tar.gz"),
     "x86_64": (ROOT / "build" / "archlinux-bootstrap-x86_64.tar.zst",
                "https://geo.mirror.pkgbuild.com/iso/latest/archlinux-bootstrap-x86_64.tar.zst"),
 }
 TARBALL, TARBALL_URL = TARBALLS["aarch64"]
 SDK = ROOT / "sdk"
-PKGCACHE = ROOT / "build" / "pkg-cache"
+PKGCACHE = (Path(os.environ["ZTOS_WORK"]) / "pkg-cache"
+            if os.environ.get("ZTOS_WORK") else ROOT / "build" / "pkg-cache")
 # Arch's edk2-aarch64 package; the Nix development shell exports ZTOS_EDK2
 # with the same QEMU_EFI.fd from nixpkgs.
 EDK2 = Path(os.environ.get("ZTOS_EDK2", "/usr/share/edk2/aarch64"))
@@ -46,7 +48,7 @@ class Fail(Exception):
 
 @dataclass
 class Settings:
-    target: str = "qemu"            # qemu | starlte | gsi (the generic system alone, as a tarball)
+    target: str = "qemu"            # qemu | starlte | hero2lte | fujitsu-tablet | gsi (the generic system alone, as a tarball)
     user: str = "ztos"
     password: str = "ztos"
     hostname: str = "ztos"
@@ -54,6 +56,7 @@ class Settings:
     size_gb: int = 10               # the root filesystem
     fresh: bool = False             # start from the tarball again
     arch: str = ""                  # the GSI's: aarch64 (default) or x86_64; a device's is its own
+    ssh_key: str = ""               # a public key (its text) allowed to ssh in as the user
 
     @property
     def machine(self) -> str:
@@ -79,7 +82,8 @@ def say(*words):
 
 # a target's device layer (devices/<dir>/: manifest, layer.sh, packages.txt);
 # the GSI has none (design/ztOSIAL.md)
-DEVICES = {"starlte": "samsung-starlte", "qemu": "qemu-virt", "fujitsu-tablet": "fujitsu-arrows-tab"}
+DEVICES = {"starlte": "samsung-starlte", "hero2lte": "samsung-hero2lte", "qemu": "qemu-virt",
+           "fujitsu-tablet": "fujitsu-arrows-tab"}
 # each device's architecture (aarch64 when not named here)
 ARCHES = {"fujitsu-tablet": "x86_64"}
 # targets whose system is handed over as a tarball of the root (a PC's
@@ -230,7 +234,7 @@ rm -f "$R/etc/resolv.conf"; cp -L /etc/resolv.conf "$R/etc/resolv.conf"
 ch() { chroot "$R" /usr/bin/env -i PATH=/usr/local/sbin:/usr/local/bin:/usr/bin HOME=/root LANG=C.UTF-8 "$@"; }
 P="pacman --disable-sandbox --noconfirm"
 
-if [ "$TARGET" = starlte ]; then
+if [ "$TARGET" = starlte ] || [ "$TARGET" = hero2lte ]; then
 	# the kernel is ztOS's own boot image there, never a package
 	sed -i 's/^#\?IgnorePkg *=.*/IgnorePkg   = linux-aarch64 linux-aarch64-headers/' "$R/etc/pacman.conf"
 fi
@@ -391,6 +395,15 @@ ZTOS_GID=$(ch id -g "$USERNAME")
 ZTOS_HOME=$(ch getent passwd "$USERNAME" | cut -d: -f6)
 USERCONF
 ch /usr/local/sbin/ztos-user-dropins > /dev/null
+# --ssh-key: a public key that may log in as the user (a phone being brought
+# up has no screen keyboard to type a password with)
+if [ -n "${SSHKEY:-}" ]; then
+	home=$(ch getent passwd "$USERNAME" | cut -d: -f6)
+	install -d -m700 "$R$home/.ssh"
+	printf '%s\n' "$SSHKEY" > "$R$home/.ssh/authorized_keys"
+	chmod 600 "$R$home/.ssh/authorized_keys"
+	ch chown -R "$USERNAME:" "$home/.ssh"
+fi
 fi
 
 step "time, language and name"
@@ -455,7 +468,7 @@ fi
 step "writing the system image"
 # Re-arm first boot even when building from a previously used root tree.
 # The image filesystem is smaller than the phone's USERDATA partition.
-if [ "$TARGET" = starlte ]; then
+if [ "$TARGET" = starlte ] || [ "$TARGET" = hero2lte ]; then
 	touch "$R/etc/zboot-firstboot"
 fi
 umount -l "$R/var/cache/pacman/pkg" 2>/dev/null || true
@@ -479,7 +492,7 @@ def run_stage(s: Settings, log: Path) -> None:
         "ROOTFS": str(s.dir / "root"), "SRC": str(ROOT), "STAGEDIR": str(stage_dir),
         "TARGET": s.target, "ARCH": s.machine, "TARBALL": str(s.tarball),
         "OUTPUT": "tar" if s.target in TAR_TARGETS else "ext4", "PACKAGES": " ".join(packages(s.target)), "USERNAME": s.user,
-        "PASSWORD": s.password, "HOSTNAME": s.hostname, "TIMEZONE": s.timezone, "FRESH": "1" if s.fresh else "0",
+        "PASSWORD": s.password, "SSHKEY": s.ssh_key, "HOSTNAME": s.hostname, "TIMEZONE": s.timezone, "FRESH": "1" if s.fresh else "0",
         "ROOTIMG": str(s.dir / "root.img"), "SIZE": str(s.size_gb), "MKE2FS": mke2fs,
         "LABEL": "ZR_ARCH" if s.target == "starlte" else "ztos-root",
         "PKGCACHE": str(PKGCACHE),
@@ -488,6 +501,7 @@ def run_stage(s: Settings, log: Path) -> None:
         # checkout of the device's own repository (ZTOS_DEVICE=<path>)
         "DEVSRC": os.environ.get("ZTOS_DEVICE") or str(ROOT / "devices" / DEVICES.get(s.target, "none")),
         "DEVROOT": os.environ.get("ZTOS_DEVICE") or str(ROOT),
+        "HERO2LTE_BUILD": os.environ.get("HERO2LTE_BUILD", ""),
         "GSITAR": str(output(s)),
         "PATH": os.environ.get("PATH", "/usr/bin"),
     }

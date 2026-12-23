@@ -4,6 +4,7 @@
     ztos install                 the guided installer (asks where, and who you are)
     ztos install --target qemu   ztOS in the QEMU emulator, to try it on this computer
     ztos install --target starlte   ztOS on a Galaxy S9
+    ztos build --target hero2lte    the Galaxy S7 edge's root image (devices/samsung-hero2lte)
     ztos emulator                start the emulator with the ztOS installed there
     ztos build --target T        only build the system (for qemu: the disk too)
     ztos build --target gsi      the generic system image alone, for ztConflo (--gsi)
@@ -114,6 +115,9 @@ def wizard(args) -> b.Settings:
 
 
 def cmd_install(args):
+    if getattr(args, "target", None) == "hero2lte":
+        print(t.HERO2LTE_GUIDE)
+        sys.exit("ztos: the S7 edge is flashed from TWRP: build it with ztos build --target hero2lte")
     mode = getattr(args, "mode", None)
     if not mode and not args.yes:
         print(BANNER)
@@ -188,7 +192,8 @@ def cmd_install(args):
 def cmd_build(args):
     s = b.Settings(target=args.target, user=args.user or "ztos", password=args.password or "ztos",
                    hostname=args.hostname or "ztos", timezone=args.timezone or "UTC", fresh=args.fresh,
-                   arch=args.arch or "")
+                   arch=args.arch or "",
+                   ssh_key=Path(args.ssh_key).expanduser().read_text().strip() if args.ssh_key else "")
     b.build(s)
 
 
@@ -202,7 +207,10 @@ def cmd_screenshots(args):
 
 
 def cmd_guide(args):
-    print(t.PHONE_GUIDE)
+    if getattr(args, "target", None) == "hero2lte":
+        print(t.HERO2LTE_GUIDE)
+    else:
+        print(t.PHONE_GUIDE)
 
 
 def cmd_doctor(args):
@@ -223,7 +231,8 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="command")
 
     def with_settings(p):
-        p.add_argument("--target", choices=["qemu", "starlte", "fujitsu-tablet", "gsi"])
+        p.add_argument("--target", choices=["qemu", "starlte", "hero2lte", "fujitsu-tablet", "gsi"])
+        p.add_argument("--ssh-key", help="public SSH key file installed for the user (useful for bring-up)")
         p.add_argument("--arch", choices=["aarch64", "x86_64"], help="the GSI's architecture (a device has its own)")
         p.add_argument("--user")
         p.add_argument("--password", help="(else asked; never stored)")
@@ -249,7 +258,9 @@ def main(argv=None):
     p.add_argument("--out", default=str(b.ROOT / "docs" / "screenshots"))
     p.add_argument("--keep", action="store_true", help="leave the emulator running afterwards")
     p.set_defaults(func=cmd_screenshots)
-    sub.add_parser("guide", help="installing on the phone, step by step").set_defaults(func=cmd_guide)
+    gp = sub.add_parser("guide", help="installing on the phone, step by step")
+    gp.add_argument("--target", choices=["starlte", "hero2lte"])
+    gp.set_defaults(func=cmd_guide)
     sub.add_parser("doctor", help="is this computer ready?").set_defaults(func=cmd_doctor)
 
     args = parser.parse_args(argv)

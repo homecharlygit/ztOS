@@ -124,6 +124,20 @@ is; rebuild it from the current source to include later kernel fixes.
 | Equalizers | Equalizer applications and EasyEffects are not preinstalled |
 | Developing | the ztOS SDK is installed (`ztos-sdk`), with its warm runtime started with the session; see `sdk/README.md` |
 
+## Installing on a Galaxy S7 edge (SM-G935F, "hero2lte")
+
+This unified tree integrates the `samsung-hero2lte` device layer (mainline Linux 7.3 + 27 patches, `simpledrm` 60 Hz via DECON VCLK switch, Panfrost Mali-T880 MP12, S6SA552 touchscreen, UFS, microSD, S2MPS16 PMIC/RTC, USB gadget) with the latest upstream ztOS GSI and `dream2lte` tooling (`--ssh-key`, `ztos-root`, TWRP zip builder).
+
+```
+installer/ztos guide --target hero2lte
+BUSYBOX=/path/to/busybox.static STOCK_BOOT=stock/hero2lte/BOOT.img \
+    devices/samsung-hero2lte/kernel/build-boot.sh --dev-recovery
+installer/ztos build --target hero2lte --ssh-key ~/.ssh/id_ed25519.pub
+BUSYBOX=/path/to/busybox.static devices/samsung-hero2lte/twrp/make-zip.sh
+```
+
+See [devices/samsung-hero2lte/README.md](../devices/samsung-hero2lte/README.md) for partition backup, flashing, and hardware status.
+
 ## The GSI and device layers (BETA-1)
 
 ztOS is a generic system image (GSI) plus a device layer per phone, meeting
